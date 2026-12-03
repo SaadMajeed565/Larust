@@ -49,7 +49,7 @@ pub async fn create(
         .find_or_create(&name, tag_type.as_deref())
         .await
         .map_err(|e| laravel::Error::msg(e.to_string()))?;
-    console.success(&format!("Tag created: {} ({})", tag.name, tag.slug));
+    console.success(format!("Tag created: {} ({})", tag.name, tag.slug));
     Ok(())
 }
 
@@ -70,6 +70,6 @@ pub async fn delete(
             TagError::NotFound(slug) => laravel::Error::msg(format!("tag not found: {slug}")),
             other => laravel::Error::msg(other.to_string()),
         })?;
-    console.success(&format!("Tag deleted: {slug}"));
+    console.success(format!("Tag deleted: {slug}"));
     Ok(())
 }

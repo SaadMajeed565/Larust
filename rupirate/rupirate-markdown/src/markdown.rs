@@ -138,6 +138,7 @@ pub fn to_html(markdown: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn renders_headings_paragraphs_and_emphasis() {
@@ -218,4 +219,18 @@ mod tests {
         let html = Markdown::new().to_html("[ok](https://example.com/page)");
         assert!(html.contains("<a href=\"https://example.com/page\">ok</a>"), "{html}");
     }
+
+    proptest! {
+        #[test]
+        fn fuzz_output_never_contains_active_content(s in ".*") {
+            // SECURITY (Phase 3): no input may produce executable markup.
+            let html = Markdown::new().to_html(&s).to_ascii_lowercase();
+            prop_assert!(!html.contains("<script"));
+            prop_assert!(!html.contains("javascript:"));
+            prop_assert!(!html.contains("onerror="));
+            prop_assert!(!html.contains("<iframe"));
+            prop_assert!(!html.contains("vbscript:"));
+        }
+    }
+
 }

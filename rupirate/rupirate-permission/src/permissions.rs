@@ -248,7 +248,7 @@ impl Permissions {
     /// roles. Results are cached per model until a write clears them.
     pub async fn permissions_of(&self, model_type: &str, model_id: i64) -> laravel::Result<Vec<Permission>> {
         {
-            let cache = self.cache.read().unwrap();
+            let cache = self.cache.read().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = cache.get(&(model_type.to_string(), model_id)) {
                 return Ok(cached.clone());
             }
@@ -260,7 +260,7 @@ impl Permissions {
         .await?;
         self.cache
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert((model_type.to_string(), model_id), permissions.clone());
         Ok(permissions)
     }
@@ -297,11 +297,11 @@ impl Permissions {
     // -- cache ----------------------------------------------------------------
 
     fn forget_model(&self, model_type: &str, model_id: i64) {
-        self.cache.write().unwrap().remove(&(model_type.to_string(), model_id));
+        self.cache.write().unwrap_or_else(|e| e.into_inner()).remove(&(model_type.to_string(), model_id));
     }
 
     fn forget_all(&self) {
-        self.cache.write().unwrap().clear();
+        self.cache.write().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     /// Clear the cached permissions (after out-of-band database changes).

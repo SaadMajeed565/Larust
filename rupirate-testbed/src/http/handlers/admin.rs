@@ -6,6 +6,7 @@ use rupirate_analytics::{Analytics, AnalyticsPeriod};
 use rupirate_mailcoach_sdk::Mailcoach;
 use rupirate_schedule_monitor::ScheduleMonitor;
 use rupirate_settings::Settings;
+use serde::Serialize;
 use serde_json::json;
 
 use crate::models::User;
@@ -39,10 +40,30 @@ pub async fn analytics(
     Ok(view("admin.analytics", data! { visitors, page_views, pages }))
 }
 
+/// One settings row for the settings view. MiniJinja cannot unpack a
+/// HashMap in `{% for key, value in all %}` (M20: the page 500'd), so the
+/// handler passes a sorted Vec of rows instead.
+#[derive(Serialize)]
+struct SettingRow {
+    key: String,
+    value: String,
+}
+
 /// Settings page (read-only view of all stored settings).
 pub async fn settings_page(settings: Inject<Settings>) -> laravel::Result<View> {
     let all = settings.all().await?;
-    Ok(view("admin.settings", data! { all }))
+    let mut rows: Vec<SettingRow> = all
+        .into_iter()
+        .map(|(key, value)| SettingRow {
+            key,
+            value: value
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| value.to_string()),
+        })
+        .collect();
+    rows.sort_by(|a, b| a.key.cmp(&b.key));
+    Ok(view("admin.settings", data! { rows }))
 }
 
 /// Mailcoach email lists via the SDK (mock Mailcoach server on 127.0.0.1:18081).

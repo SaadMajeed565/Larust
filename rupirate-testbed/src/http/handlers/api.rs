@@ -100,12 +100,16 @@ pub struct SettingsKey {
 }
 
 /// API: settings read/write (rupirate-settings).
+/// L9: a missing key is a 404, not a 200 with a null value.
 pub async fn settings_get(
     settings: Inject<Settings>,
     Params(path): Params<SettingsKey>,
 ) -> laravel::Result<Json<serde_json::Value>> {
     let key = path.key;
     let value = settings.get::<serde_json::Value>(&key).await?;
+    let Some(value) = value else {
+        laravel::abort!(404, "Setting not found.");
+    };
     Ok(Json(json!({ "key": key, "value": value })))
 }
 

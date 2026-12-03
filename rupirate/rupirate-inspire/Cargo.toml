@@ -3,6 +3,7 @@ name = "rupirate-inspire"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "A tiny example package for Laravel Rust: random inspirational quotes as a service, route, view and console command. Template for all rupirate packages."
 keywords = ["laravel", "laravel-rust"]
 

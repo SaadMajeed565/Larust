@@ -275,7 +275,7 @@ incomplete, or needed more than two steps is listed here.
 | db-dumper | No — usage missing | 3+ | README has no usage example. `dump_to_string` is on the `Dumper` trait, not the struct — must `use rupirate_db_dumper::Dumper`. SQLite dump verified live (release: 200 in 8.98s for a 134 MB DB; debug: 28–36s and trips the framework's 30s request timeout → 503). Postgres/MySQL dumpers shell out to `pg_dump`/`mysqldump` (passwords via `PGPASSWORD`/`MYSQL_PWD` env, never on the command line) — both verified live via `/tools/dump-pg` (200, 2779 bytes, byte-identical to direct `pg_dump`) and `/tools/dump-mysql` (200, 2005 bytes). **Setup lesson:** `pg_dump` needs more than DB ownership — the dump user needs `GRANT ALL ON ALL TABLES` **and** `GRANT ALL ON ALL SEQUENCES` (tables created by another role fail with "permission denied for table/sequence" otherwise). MySQL `mysqldump` prints a tablespace warning without PROCESS privilege but still exits 0. |
 | dompdf | Yes | 2 | Images NOT supported yet (README says so). `load_view` works. |
 | excel | Partial | 2 | **`Cell::Number` takes `f64`, not `i64`** — README examples use integers in prose; the type is `f64`. `import_xlsx_in_chunks(bytes, chunk_size: Option<usize>, on_chunk)` — `chunk_size` is `Option<usize>` and it returns the row count (`usize`). |
-| feed | Partial | 3 | **`FeedRegistry::register` takes a SYNC builder** — it cannot query the DB, so the testbed registers static demo items. A new user who wants a feed from their models must cache the data elsewhere first. README does not call this out. |
+| feed | Partial | 3 | **`FeedRegistry::register` takes a SYNC builder** — it cannot query the DB, so the testbed registers static demo items. A new user who wants a feed from their models must cache the data elsewhere first. README does not call this out. **Unknown `?format=` silently serves RSS** (post-QA decision, 2026-12-03): `FeedFormat::from_name` falls back to the configured default format for an unrecognised value instead of 400ing — documented here rather than changed, since the fallback is by design in the package. |
 | health | Yes | 2 | Custom checks implement `Check` with an async `run`; as documented. |
 | holidays | No — usage missing | 3+ | README has no usage example. API from `src/lib.rs`. |
 | honeypot | Yes | 2 | Middleware + `render()` as documented. |
@@ -298,7 +298,7 @@ incomplete, or needed more than two steps is listed here.
 | permission | Yes | 2 | Raw `db::query!` on the five tables; cached per model, cleared on writes. |
 | query-builder | Yes | 2 | `QueryBuilderService::from_request(&request)` as documented. |
 | ray | No — usage missing | 3+ | README has no usage example. API from `src/lib.rs`. **Sends HTTP POST to `http://localhost:23517`, not UDP** (mock rewritten as an HTTP server; capture verified in `services/ray-captured.jsonl`). **`ray().send()` panics in async handlers** — it builds a `reqwest::blocking::Client` and dropping it inside an async context panics ("Cannot drop a runtime in a context where blocking is not allowed"); must run on a blocking thread (`spawn_blocking`). README has no usage example and no warning. |
-| response-cache | Partial | 3 | **The provider does NOT register middleware itself** — the app must add `rupirate_response_cache::cache_response` in `with_middleware`. The README documents this, but a new user who only adds the provider gets no caching and no error. **SECURITY: the cache key is `prefix:method:full_url` only — no auth/cookie component, and the config has no exclusion/auth-awareness.** Following the README (append to the whole web group) caches the authed dashboard and serves it to guests (verified: guest `/dashboard` → 200, cache-bust → 401), and caches forms with stale CSRF tokens. The only guard is `Cache-Control: no-store/no-cache` on the response. Testbed fix: `cache_response` applied ONLY to the public cacheable route group in `src/routes/web.rs`; forms + signed-in area are outside it. |
+| response-cache | Partial | 3 | **The provider does NOT register middleware itself** — the app must add `rupirate_response_cache::cache_response` in `with_middleware`. The README documents this, but a new user who only adds the provider gets no caching and no error. **SECURITY: the cache key is `prefix:method:full_url` only — no auth/cookie component, and the config has no exclusion/auth-awareness.** Following the README (append to the whole web group) caches the authed dashboard and serves it to guests (verified: guest `/dashboard` → 200, cache-bust → 401), and caches forms with stale CSRF tokens. The only guard is `Cache-Control: no-store/no-cache` on the response. Testbed fix: `cache_response` applied ONLY to the public cacheable route group in `src/routes/web.rs`; forms + signed-in area are outside it. **Post-QA (2026-12-03): the dump routes (`/tools/dump`, `/tools/dump-pg`, `/tools/dump-mysql`) were moved OUT of the cached group** — they served stale cached 200s through the Postgres outage (L6). |
 | robots-txt | No — usage missing | 3+ | README has no usage example. API from `src/lib.rs`. |
 | sanctum | Partial | 3 | **The guard is per user type and the app must register it as a service** (`services.singleton(...)` returning `SanctumGuard::<User>`) — the provider only registers the `Sanctum` singleton, the command, and the migration. README documents this, but it is a third step a new user can miss. |
 | schedule-monitor | Yes | 2 | Route + commands as documented. |
@@ -334,6 +334,59 @@ integration tests under `tests/`":
 A new user cannot wire any of these from the README alone; their APIs had to be extracted
 from `src/lib.rs` `pub fn` signatures and the integration tests. This is the single biggest
 documentation gap in the ecosystem.
+
+### Post-QA testbed fixes (Worker C, 2026-12-03)
+
+All findings below are from `../rupirate/QA-REPORT.md` §2; regression tests
+live in `tests/testbed_fixes.rs` (M15, M16, M19, M20, L9), package tests in
+`rupirate-backup` (M12) and `rupirate-tenancy` (L9).
+
+- **M10 — access log recorded full URL paths incl. secrets.** The
+  framework kernel logs every request's path (`laravel::request` span +
+  summary line) and the app cannot redact it — there is no app logging
+  middleware hook. Fix: `.env` sets `LOG_LEVEL=info,laravel::request=off`,
+  which stops logging request paths entirely (trade-off: in-request log
+  lines lose their request context and there is no per-request summary
+  line). Redacting path segments instead needs a framework change.
+- **M12 — backups contained live session IDs.** `rupirate-backup` now
+  deletes the rows of `BACKUP_EXCLUDE_TABLES` (default `sessions`) from a
+  temporary copy of the SQLite file (via the `sqlite3` CLI, as db-dumper
+  already does) and `VACUUM`s it before zipping; the live database is
+  never modified. `.env` sets `BACKUP_EXCLUDE_TABLES=sessions`.
+- **M13 — `APP_DEBUG=true` 500 pages rendered app source** (incl. the
+  `misc.rs` `.password("testbed")` call). `.env` now sets
+  `APP_DEBUG=false`; the 500 page is the generic error view. The
+  hardcoded password is a fake test credential, unchanged.
+- **M15 — slow endpoints.** `GET /api/posts` loaded all 66,667 published
+  rows before collection pagination (p50 13.3s). `src/http/handlers/posts.rs`
+  now filters/sorts/paginates at the DB; same `Page` response shape.
+- **M16 — concurrent writes not transactional.** Post creation now runs
+  inside `db::transaction_with_attempts(3, …)` (post + tags + activity
+  log); search/Scout indexing runs only after the commit.
+- **M19 — duplicate title 500'd leaking SQL; bogus status stored.** The
+  handler uniquifies the slug (`title`, `title-2`, …) and `NewPost`
+  validates `status` with `one_of("draft", "published")`.
+- **M20 — `/admin/analytics` + `/admin/settings` 500'd.** View bugs:
+  `p.page_views` → `p.views` (`PageVisit.views`); the settings view now
+  iterates a sorted `Vec` of `{key, value}` rows because MiniJinja cannot
+  unpack a HashMap in `{% for key, value in all %}`.
+- **L3 — error pages / search echo user input.** Verified already-safe,
+  not changed: the 404 HTML page never echoes the URL; the Inertia 404
+  JSON carries the requested URL in its `url` field percent-encoded and
+  JSON-escaped (framework-owned), and the `Error` page renders only
+  status/message (React escapes text); `/api/search` echoes `q` inside a
+  JSON string served as `application/json` with `nosniff`.
+- **L4 — webhook listener logged customer PII.** `src/listeners/mod.rs`
+  logged the whole `WebhookEvent` (`?other`); it now logs only the event
+  kind (plus the invoice/subscription id for the two modelled events).
+- **L6 — dump routes served stale cached 200s.** Moved out of the
+  `cache_response` group in `src/routes/web.rs`.
+- **L9 — assorted lows.** Missing settings key → 404 (was 200 null);
+  `/old-blog/` redirect rule added (redirector is exact-match only);
+  `tenants:create` now validates the DB URL up front (SQLite needs
+  `?mode=rwc`); feed unknown `?format=` → RSS is by design, documented
+  in the wiring table above; the sitemap is seeded at boot (`/` + `/blog`
+  + the first 1000 published posts) so it no longer starts empty.
 
 ### Framework gotchas hit while wiring (not package READMEs, but a new user hits them)
 

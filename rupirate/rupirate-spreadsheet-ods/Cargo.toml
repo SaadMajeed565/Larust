@@ -3,12 +3,13 @@ name = "rupirate-spreadsheet-ods"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "ODS spreadsheet read/write."
 
 [lib]
 name = "rupirate_spreadsheet_ods"
 
 [dependencies]
-zip = "2"
-quick-xml = "0.38"
+zip = "9"
+quick-xml = "0.42"
 thiserror = "2"

@@ -3,6 +3,7 @@ name = "rupirate-schedule-monitor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Monitor scheduled tasks for Laravel Rust: record every run, spot failures and missed runs, Spatie Schedule Monitor style."
 keywords = ["laravel", "laravel-rust", "schedule", "monitoring"]
 

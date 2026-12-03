@@ -13,6 +13,9 @@ pub fn routes(route: &mut Router) {
     // is method+URL with NO auth/cookie component, so caching the whole web
     // group leaked the authed dashboard to guests and served stale CSRF
     // tokens on forms. Forms and the signed-in area are outside this group.
+    // Dump routes are NOT cached either (L6): /tools/dump-pg and
+    // /tools/dump-mysql served stale cached 200s through the Postgres
+    // outage, and a dump endpoint must always reflect the live database.
     route.middleware(cache_response).group(|route| {
         route.get("/", welcome::show);
 
@@ -23,9 +26,6 @@ pub fn routes(route: &mut Router) {
         // Public tools (small crates).
         route.get("/robots.txt", misc::robots);
         route.get("/tools", misc::tools);
-        route.get("/tools/dump", misc::db_dump);
-        route.get("/tools/dump-pg", misc::db_dump_pg);
-        route.get("/tools/dump-mysql", misc::db_dump_mysql);
         route.get("/tools/ssl", misc::ssl_check);
         route.get("/tools/ssl-local", misc::ssl_check_local);
         route.get("/tools/screenshot", misc::screenshot);
@@ -39,6 +39,11 @@ pub fn routes(route: &mut Router) {
         route.get("/exports/simple.csv", exports::simple_csv);
         route.get("/exports/pdf-text", exports::pdf_text);
     });
+
+    // Database dumps: never cached (see above).
+    route.get("/tools/dump", misc::db_dump);
+    route.get("/tools/dump-pg", misc::db_dump_pg);
+    route.get("/tools/dump-mysql", misc::db_dump_mysql);
 
     // Forms (CSRF tokens must be fresh per session — never cached).
     route.get("/contact", misc::contact_form);

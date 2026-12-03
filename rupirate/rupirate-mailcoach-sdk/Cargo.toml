@@ -3,6 +3,7 @@ name = "rupirate-mailcoach-sdk"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Mailcoach API client for Laravel Rust. A port of spatie/mailcoach-sdk-php."
 keywords = ["laravel", "laravel-rust"]
 

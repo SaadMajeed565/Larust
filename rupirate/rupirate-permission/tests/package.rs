@@ -92,3 +92,81 @@ async fn commands_create_and_reset(app: Application) {
     assert!(permissions.find_role("moderator", "web").await.unwrap().is_some());
     assert!(permissions.find_permission("publish posts", "web").await.unwrap().is_some());
 }
+
+#[laravel::test(app = create)]
+async fn revoke_permission_removes_direct_permission(app: Application) {
+    // QA Phase 5 (mutation): kills the mutant that replaces
+    // `revoke_permission` with `Ok(())`.
+    let permissions = app.resolve::<Permissions>().await;
+    permissions.give_permission("user", 1, "delete posts").await.unwrap();
+    assert!(permissions.has_permission("user", 1, "delete posts").await.unwrap());
+    permissions.revoke_permission("user", 1, "delete posts").await.unwrap();
+    assert!(!permissions.has_permission("user", 1, "delete posts").await.unwrap());
+}
+
+#[laravel::test(app = create)]
+async fn has_any_role_is_false_without_matching_roles(app: Application) {
+    // QA Phase 5 (mutation): kills the mutant that replaces
+    // `has_any_role` with `Ok(true)`.
+    let permissions = app.resolve::<Permissions>().await;
+    assert!(!permissions.has_any_role("user", 1, &["admin", "editor"]).await.unwrap());
+    permissions.give_role("user", 1, "viewer").await.unwrap();
+    assert!(!permissions.has_any_role("user", 1, &["admin", "editor"]).await.unwrap());
+    assert!(permissions.has_any_role("user", 1, &["viewer", "admin"]).await.unwrap());
+}
+
+#[laravel::test(app = create)]
+async fn can_is_false_without_the_permission(app: Application) {
+    // QA Phase 5 (mutation): kills the mutant that replaces
+    // `can` with `Ok(true)`.
+    let permissions = app.resolve::<Permissions>().await;
+    assert!(!permissions.can("user", 1, "edit posts").await.unwrap());
+    permissions.give_permission("user", 1, "edit posts").await.unwrap();
+    assert!(permissions.can("user", 1, "edit posts").await.unwrap());
+}
+
+#[laravel::test(app = create)]
+async fn created_timestamps_are_real_times_not_defaults(app: Application) {
+    // QA Phase 5 (mutation): kills the mutant that replaces
+    // `Permissions::now` with `Default::default()` (the Unix epoch).
+    let permissions = app.resolve::<Permissions>().await;
+    let role = permissions.create_role("editor", None).await.unwrap();
+    assert_ne!(role.created_at, laravel::time::Timestamp::default());
+    assert_ne!(role.updated_at, laravel::time::Timestamp::default());
+    let permission = permissions.create_permission("edit posts", None).await.unwrap();
+    assert_ne!(permission.created_at, laravel::time::Timestamp::default());
+}
+
+#[laravel::test(app = create)]
+async fn cache_reset_clears_stale_permissions(app: Application) {
+    // QA Phase 5 (mutation): kills the mutant that replaces the
+    // `permission:cache-reset` command body with `Ok(())`.
+    use laravel::db;
+    let permissions = app.resolve::<Permissions>().await;
+    permissions.give_permission("user", 1, "delete posts").await.unwrap();
+    assert!(permissions.has_permission("user", 1, "delete posts").await.unwrap());
+    // Delete behind the service's back so its in-memory cache goes stale.
+    let model_type = "user";
+    let model_id: i64 = 1;
+    db::query!("DELETE FROM model_has_permissions WHERE model_type = {model_type} AND model_id = {model_id}")
+        .delete()
+        .await
+        .unwrap();
+    // Still true: the service is reading its (stale) cache.
+    assert!(permissions.has_permission("user", 1, "delete posts").await.unwrap());
+    app.command("permission:cache-reset").await.assert_successful();
+    assert!(!permissions.has_permission("user", 1, "delete posts").await.unwrap());
+}
+
+#[laravel::test(app = create)]
+async fn has_any_permission_is_false_without_matching_permissions(app: Application) {
+    // QA Phase 5 (mutation): kills the mutant that replaces
+    // `has_any_permission` with `Ok(true)`. (The cache-reset test in
+    // this file also kills the `forget_cached_permissions` -> () mutant,
+    // since the command clears the cache through that method.)
+    let permissions = app.resolve::<Permissions>().await;
+    assert!(!permissions.has_any_permission("user", 1, &["edit posts", "delete posts"]).await.unwrap());
+    permissions.give_permission("user", 1, "view posts").await.unwrap();
+    assert!(!permissions.has_any_permission("user", 1, &["edit posts", "delete posts"]).await.unwrap());
+    assert!(permissions.has_any_permission("user", 1, &["view posts", "edit posts"]).await.unwrap());
+}

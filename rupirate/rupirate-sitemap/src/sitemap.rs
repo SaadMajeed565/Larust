@@ -166,7 +166,10 @@ impl Sitemap {
     }
 
     /// Add a URL. Returns `self` for chaining; duplicates (same `loc`)
-    /// are ignored.
+    /// are ignored. This is a builder-style `add`, not `std::ops::Add`:
+    /// callers use `sitemap.add(url)` without importing the trait, so
+    /// implementing the trait instead would break them.
+    #[allow(clippy::should_implement_trait)]
     pub fn add(self, url: Url) -> Self {
         self.add_mut(url);
         self
@@ -182,7 +185,7 @@ impl Sitemap {
         if url.priority.is_none() {
             url.priority = self.default_priority;
         }
-        let mut urls = self.urls.write().unwrap();
+        let mut urls = self.urls.write().unwrap_or_else(|e| e.into_inner());
         if !urls.iter().any(|u| u.loc == url.loc) {
             urls.push(url);
         }
@@ -215,12 +218,12 @@ impl Sitemap {
 
     /// All URLs, in insertion order.
     pub fn urls(&self) -> Vec<Url> {
-        self.urls.read().unwrap().clone()
+        self.urls.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Number of URLs.
     pub fn len(&self) -> usize {
-        self.urls.read().unwrap().len()
+        self.urls.read().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// `true` when the sitemap holds no URLs.

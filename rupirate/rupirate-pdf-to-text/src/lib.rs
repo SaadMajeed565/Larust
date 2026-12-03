@@ -135,7 +135,7 @@ mod tests {
         );
         // xref
         let xref_pos = pdf.len();
-        pdf.extend_from_slice(format!("xref\n0 6\n0000000000 65535 f \n").as_bytes());
+        pdf.extend_from_slice("xref\n0 6\n0000000000 65535 f \n".to_string().as_bytes());
         for off in &offsets {
             pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
         }

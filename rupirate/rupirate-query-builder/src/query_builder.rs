@@ -10,9 +10,11 @@ use crate::params::{FilterValue, QueryParams, SortDir};
 /// Build with the helpers — [`AllowedFilter::exact`] for equality,
 /// [`AllowedFilter::partial`] for substring matches, or
 /// [`AllowedFilter::custom`] for anything else (ranges, relations, ...).
+pub type FilterPredicate<T> = Box<dyn Fn(&T, &FilterValue) -> bool + Send + Sync>;
+
 pub struct AllowedFilter<T> {
     name: String,
-    predicate: Box<dyn Fn(&T, &FilterValue) -> bool + Send + Sync>,
+    predicate: FilterPredicate<T>,
 }
 
 impl<T> AllowedFilter<T> {
@@ -67,9 +69,11 @@ impl<T> AllowedFilter<T> {
 ///
 /// [`AllowedSort::by_key`] sorts by an `Ord` key; [`AllowedSort::custom`]
 /// takes any comparator.
+pub type SortComparator<T> = Box<dyn Fn(&T, &T) -> Ordering + Send + Sync>;
+
 pub struct AllowedSort<T> {
     name: String,
-    compare: Box<dyn Fn(&T, &T) -> Ordering + Send + Sync>,
+    compare: SortComparator<T>,
 }
 
 impl<T> AllowedSort<T> {
@@ -206,7 +210,7 @@ impl<T> QueryBuilder<T> {
             .page_size
             .unwrap_or(self.default_page_size)
             .clamp(1, self.max_page_size);
-        let last_page = ((total as u32 + per_page - 1) / per_page).max(1);
+        let last_page = (total as u32).div_ceil(per_page).max(1);
         let page = params.page_number.clamp(1, last_page);
         let start = ((page - 1) * per_page) as usize;
         let end = (start + per_page as usize).min(total);

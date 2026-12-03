@@ -3,6 +3,10 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+/// A custom validation check: returns an error message, or `None`
+/// when the value is fine.
+pub type CustomCheck = Arc<dyn Fn(&Value) -> Option<String> + Send + Sync>;
+
 /// One validation rule for a field's value, in Laravel's language
 /// (`required`, `string`, `min:8`, `email`, ...).
 pub enum Rule {
@@ -34,7 +38,7 @@ pub enum Rule {
     Regex(String),
     /// A custom check: `name` shows up in debug output, the closure
     /// returns an error message (or `None` when the value is fine).
-    Custom(String, Arc<dyn Fn(&Value) -> Option<String> + Send + Sync>),
+    Custom(String, CustomCheck),
 }
 
 impl Rule {

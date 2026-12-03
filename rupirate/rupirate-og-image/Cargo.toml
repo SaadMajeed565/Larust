@@ -3,6 +3,7 @@ name = "rupirate-og-image"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Open Graph images for Laravel Rust: render 1200x630 social-share images (PNG or SVG) with a title and subtitle, Spatie OG Image style."
 keywords = ["laravel", "laravel-rust", "og-image", "open-graph"]
 

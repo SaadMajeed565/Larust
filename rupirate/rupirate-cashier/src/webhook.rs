@@ -203,7 +203,7 @@ pub fn verify_and_parse(
 
 /// Decode lowercase or uppercase hex into bytes.
 fn hex_decode(hex: &str) -> Result<Vec<u8>, ()> {
-    if hex.len() % 2 != 0 {
+    if !hex.len().is_multiple_of(2) {
         return Err(());
     }
     let nibble = |byte: u8| match byte {
@@ -214,7 +214,7 @@ fn hex_decode(hex: &str) -> Result<Vec<u8>, ()> {
     };
     let bytes = hex.as_bytes();
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         out.push((nibble(pair[0])? << 4) | nibble(pair[1])?);
     }
     Ok(out)

@@ -6,8 +6,16 @@ Markdown → HTML rendering for Laravel Rust. A port of `spatie/laravel-markdown
 
 ```toml
 [dependencies]
-rupirate-markdown = "0.1"
+rupirate-markdown = { path = "../rupirate/rupirate-markdown" }
 ```
+
+> **Not on crates.io yet.** These crates are not published, so install from a local
+> checkout of <https://github.com/SaadMajeed565/Larust> with the path dependency above
+> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
+> `rupirate/` checkout, uses exactly this form). A crates.io release comes only after
+> the planned brand rename — until then the crate names will change, so do not publish
+> anything that depends on them.
+
 
 ```rust
 Application::configure().with_providers(|providers| {

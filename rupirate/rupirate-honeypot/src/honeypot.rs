@@ -137,7 +137,8 @@ impl Honeypot {
             mac.finalize().into_bytes()
         };
         let given = hex::decode(signature).ok()?;
-        if constant_time_eq(expected.as_slice(), given.as_slice()) {
+        // `GenericArray::as_slice` is deprecated; slice via Deref.
+        if constant_time_eq(&expected[..], given.as_slice()) {
             Some(timestamp)
         } else {
             None

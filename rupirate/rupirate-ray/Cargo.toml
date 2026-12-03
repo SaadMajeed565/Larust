@@ -3,6 +3,7 @@ name = "rupirate-ray"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Send debug output to the Ray desktop app over HTTP."
 
 [lib]
@@ -13,3 +14,6 @@ reqwest = { version = "0.12", features = ["blocking", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

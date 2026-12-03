@@ -69,6 +69,12 @@ pub struct Sheet {
 /// ODS spreadsheet I/O.
 pub struct Ods;
 
+/// Maximum decompressed size of `content.xml` accepted when reading
+/// (32 MiB). A larger entry is rejected without being fully read: a
+/// small archive can expand to gigabytes (zip bomb), and parsing that
+/// much XML would exhaust memory.
+pub const MAX_CONTENT_XML_BYTES: usize = 32 * 1024 * 1024;
+
 impl Ods {
     /// Read the first sheet of an ODS file.
     pub fn read(path: impl AsRef<Path>) -> Result<Sheet, OdsError> {
@@ -85,11 +91,21 @@ impl Ods {
         let cursor = Cursor::new(bytes);
         let mut archive = zip::ZipArchive::new(cursor)
             .map_err(|e| OdsError::Invalid(format!("not a ZIP archive: {e}")))?;
-        let mut content = archive
+        let content = archive
             .by_name("content.xml")
             .map_err(|_| OdsError::Invalid("missing content.xml".to_string()))?;
+        // Read through a capped reader so a zip bomb cannot expand
+        // unboundedly into memory: stop one byte past the cap and
+        // reject when the entry is larger.
         let mut xml = String::new();
-        content.read_to_string(&mut xml)?;
+        content
+            .take((MAX_CONTENT_XML_BYTES + 1) as u64)
+            .read_to_string(&mut xml)?;
+        if xml.len() > MAX_CONTENT_XML_BYTES {
+            return Err(OdsError::Invalid(format!(
+                "content.xml exceeds the {MAX_CONTENT_XML_BYTES} byte limit"
+            )));
+        }
         parse_content_xml(&xml)
     }
 
@@ -174,25 +190,24 @@ fn build_content_xml(sheet_name: &str, rows: &[Vec<String>]) -> String {
     xml
 }
 
-/// Resolve an XML entity reference (the bytes after `&`, before `;`)
+/// Resolve an XML entity reference (the name after `&`, before `;`)
 /// to the character it stands for. Unknown entities become empty.
-fn resolve_entity(name: &[u8]) -> String {
+fn resolve_entity(name: &str) -> String {
     match name {
-        b"amp" => "&".to_string(),
-        b"lt" => "<".to_string(),
-        b"gt" => ">".to_string(),
-        b"quot" => "\"".to_string(),
-        b"apos" => "'".to_string(),
+        "amp" => "&".to_string(),
+        "lt" => "<".to_string(),
+        "gt" => ">".to_string(),
+        "quot" => "\"".to_string(),
+        "apos" => "'".to_string(),
         _ => {
-            let digits = name.strip_prefix(b"#").unwrap_or(name);
-            let (digits, radix) = match digits.strip_prefix(b"x").or_else(|| digits.strip_prefix(b"X")) {
+            let digits = name.strip_prefix('#').unwrap_or(name);
+            let (digits, radix) = match digits.strip_prefix('x').or_else(|| digits.strip_prefix('X')) {
                 Some(hex) => (hex, 16),
                 None => (digits, 10),
             };
-            if name.starts_with(b"#") {
-                std::str::from_utf8(digits)
+            if name.starts_with('#') {
+                u32::from_str_radix(digits, radix)
                     .ok()
-                    .and_then(|s| u32::from_str_radix(s, radix).ok())
                     .and_then(char::from_u32)
                     .map(|c| c.to_string())
                     .unwrap_or_default()
@@ -225,37 +240,37 @@ fn parse_content_xml(xml: &str) -> Result<Sheet, OdsError> {
             Ok(Event::Start(e)) => {
                 let local = e.name().local_name();
                 match local.as_ref() {
-                    b"table" => {
+                    "table" => {
                         if !in_table {
                             in_table = true;
                             for attr in e.attributes().flatten() {
-                                if attr.key.local_name().as_ref() == b"name" {
+                                if attr.key.local_name().as_ref() == "name" {
                                     sheet_name = attr
-                                        .decode_and_unescape_value(reader.decoder())
+                                        .normalized_value(quick_xml::XmlVersion::Explicit1_0)
                                         .map(|v| v.into_owned())
                                         .unwrap_or_else(|_| "Sheet1".to_string());
                                 }
                             }
                         }
                     }
-                    b"table-row" if in_table => {
+                    "table-row" if in_table => {
                         current_row = Some(Vec::new());
                     }
-                    b"table-cell" if current_row.is_some() => {
+                    "table-cell" if current_row.is_some() => {
                         let mut text = String::new();
                         let mut has_value = false;
                         let mut repeat = 1usize;
                         for attr in e.attributes().flatten() {
                             let key = attr.key.local_name();
-                            if key.as_ref() == b"value" {
+                            if key.as_ref() == "value" {
                                 text = attr
-                                    .decode_and_unescape_value(reader.decoder())
+                                    .normalized_value(quick_xml::XmlVersion::Explicit1_0)
                                     .map(|v| v.into_owned())
                                     .unwrap_or_default();
                                 has_value = true;
-                            } else if key.as_ref() == b"number-columns-repeated" {
+                            } else if key.as_ref() == "number-columns-repeated" {
                                 repeat = attr
-                                    .decode_and_unescape_value(reader.decoder())
+                                    .normalized_value(quick_xml::XmlVersion::Explicit1_0)
                                     .ok()
                                     .and_then(|v| v.parse().ok())
                                     .unwrap_or(1);
@@ -271,14 +286,14 @@ fn parse_content_xml(xml: &str) -> Result<Sheet, OdsError> {
                 let local = e.name().local_name();
                 match local.as_ref() {
                     // An empty row element is a row with no cells.
-                    b"table-row" if in_table => rows.push(Vec::new()),
+                    "table-row" if in_table => rows.push(Vec::new()),
                     // An empty cell element is an empty cell.
-                    b"table-cell" if current_row.is_some() => {
+                    "table-cell" if current_row.is_some() => {
                         let mut repeat = 1usize;
                         for attr in e.attributes().flatten() {
-                            if attr.key.local_name().as_ref() == b"number-columns-repeated" {
+                            if attr.key.local_name().as_ref() == "number-columns-repeated" {
                                 repeat = attr
-                                    .decode_and_unescape_value(reader.decoder())
+                                    .normalized_value(quick_xml::XmlVersion::Explicit1_0)
                                     .ok()
                                     .and_then(|v| v.parse().ok())
                                     .unwrap_or(1);
@@ -299,7 +314,7 @@ fn parse_content_xml(xml: &str) -> Result<Sheet, OdsError> {
                 // cells repeat the value as text; don't double it).
                 if let Some((cell, has_value)) = current_cell.as_mut() {
                     if !*has_value {
-                        let text = e.decode().map(|t| t.into_owned()).unwrap_or_default();
+                        let text = e.into_inner().into_owned();
                         cell.push_str(&text);
                     }
                 }
@@ -308,14 +323,14 @@ fn parse_content_xml(xml: &str) -> Result<Sheet, OdsError> {
                 // quick-xml delivers `&amp;` etc. as separate events.
                 if let Some((cell, has_value)) = current_cell.as_mut() {
                     if !*has_value {
-                        cell.push_str(&resolve_entity(&e));
+                        cell.push_str(&resolve_entity(&e.into_inner()));
                     }
                 }
             }
             Ok(Event::End(e)) => {
                 let local = e.name().local_name();
                 match local.as_ref() {
-                    b"table-cell" => {
+                    "table-cell" => {
                         if let (Some(row), Some((cell, _))) =
                             (current_row.as_mut(), current_cell.take())
                         {
@@ -325,13 +340,14 @@ fn parse_content_xml(xml: &str) -> Result<Sheet, OdsError> {
                             current_cell_repeat = 1;
                         }
                     }
-                    b"table-row" => {
+                    "table-row" => {
                         if let Some(row) = current_row.take() {
                             rows.push(row);
                         }
                     }
-                    b"table" => {
-                        in_table = false;
+                    "table" => {
+                        // The table is done; nothing after this reads
+                        // `in_table`, so just leave the loop.
                         break;
                     }
                     _ => {}
@@ -345,7 +361,7 @@ fn parse_content_xml(xml: &str) -> Result<Sheet, OdsError> {
     }
 
     // Drop trailing empty rows (spreadsheets often pad with them).
-    while rows.last().map_or(false, |r| r.iter().all(|c| c.is_empty())) {
+    while rows.last().is_some_and(|r| r.iter().all(|c| c.is_empty())) {
         rows.pop();
     }
     Ok(Sheet {
@@ -385,7 +401,7 @@ mod tests {
         let bytes = Ods::write_bytes("Data", &sample_rows()).unwrap();
         // The mimetype entry must be first and stored.
         let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
-        assert_eq!(archive.by_index(0).unwrap().name(), "mimetype");
+        assert_eq!(archive.by_index(0).unwrap().name().unwrap(), "mimetype");
         let sheet = Ods::read_bytes(&bytes).unwrap();
         assert_eq!(sheet.rows, sample_rows());
     }
@@ -405,6 +421,40 @@ mod tests {
         assert_eq!(sheet.rows[1][1], "42");
         assert_eq!(sheet.rows[2][0], "");
         assert_eq!(sheet.rows[2][1], "empty-first");
+    }
+
+    #[test]
+    fn oversized_content_xml_is_rejected_not_decompressed() {
+        // SECURITY (Phase 3): a zip bomb — a tiny archive whose
+        // content.xml expands past the cap — must be rejected without
+        // decompressing the whole thing into memory (decompression bomb
+        // / OOM via quick-xml on the expanded XML).
+        let cell = "<table:table-cell><text:p>aaaaaaaaaaaaaaaaaaaa</text:p></table:table-cell>";
+        let row = format!("<table:table-row>{cell}</table:table-row>");
+        let mut xml = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2"><office:body><office:spreadsheet><table:table table:name="S">"#,
+        );
+        while xml.len() < 33 * 1024 * 1024 {
+            xml.push_str(&row);
+        }
+        xml.push_str("</table:table></office:spreadsheet></office:body></office:document-content>");
+        assert!(xml.len() > 32 * 1024 * 1024, "fixture must exceed the cap");
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buffer);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file("content.xml", options).unwrap();
+            zip.write_all(xml.as_bytes()).unwrap();
+            zip.finish().unwrap();
+        }
+        let bomb = buffer.into_inner();
+        assert!(bomb.len() < 1024 * 1024, "fixture must compress small");
+        let err = Ods::read_bytes(&bomb).unwrap_err();
+        assert!(
+            matches!(err, OdsError::Invalid(_)),
+            "oversized content.xml must be Invalid, got {err:?}"
+        );
     }
 
     #[test]

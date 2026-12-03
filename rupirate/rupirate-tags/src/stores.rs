@@ -56,7 +56,7 @@ impl InMemoryTagStore {
 #[async_trait::async_trait]
 impl TagStore for InMemoryTagStore {
     async fn all_tags(&self, tag_type: Option<&str>) -> Result<Vec<Tag>, TagError> {
-        let inner = self.inner.read().unwrap();
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         Ok(inner
             .tags
             .iter()
@@ -70,7 +70,7 @@ impl TagStore for InMemoryTagStore {
         slug: &str,
         tag_type: Option<&str>,
     ) -> Result<Option<Tag>, TagError> {
-        let inner = self.inner.read().unwrap();
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         Ok(inner
             .tags
             .iter()
@@ -89,7 +89,7 @@ impl TagStore for InMemoryTagStore {
         if let Some(tag) = self.find_tag(slug, tag_type).await? {
             return Ok(tag);
         }
-        let mut inner = self.inner.write().unwrap();
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         // Re-check under the write lock (another call may have created it).
         if let Some(tag) = inner.tags.iter().find(|t| {
             t.slug == slug && tag_type.is_none_or(|ty| t.tag_type.as_deref() == Some(ty))
@@ -112,7 +112,7 @@ impl TagStore for InMemoryTagStore {
         taggable_type: &str,
         taggable_id: i64,
     ) -> Result<Vec<Tag>, TagError> {
-        let inner = self.inner.read().unwrap();
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let tag_ids: HashSet<i64> = inner
             .taggings
             .iter()
@@ -135,7 +135,7 @@ impl TagStore for InMemoryTagStore {
     ) -> Result<(), TagError> {
         self.inner
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .taggings
             .insert((taggable_type.to_string(), taggable_id, tag_id));
         Ok(())
@@ -149,7 +149,7 @@ impl TagStore for InMemoryTagStore {
     ) -> Result<(), TagError> {
         self.inner
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .taggings
             .remove(&(taggable_type.to_string(), taggable_id, tag_id));
         Ok(())
@@ -158,14 +158,14 @@ impl TagStore for InMemoryTagStore {
     async fn detach_all(&self, taggable_type: &str, taggable_id: i64) -> Result<(), TagError> {
         self.inner
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .taggings
             .retain(|(t, id, _)| !(t == taggable_type && *id == taggable_id));
         Ok(())
     }
 
     async fn taggables_for(&self, tag_id: i64) -> Result<Vec<(String, i64)>, TagError> {
-        let inner = self.inner.read().unwrap();
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         Ok(inner
             .taggings
             .iter()
@@ -175,7 +175,7 @@ impl TagStore for InMemoryTagStore {
     }
 
     async fn delete_tag(&self, tag_id: i64) -> Result<(), TagError> {
-        let mut inner = self.inner.write().unwrap();
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         inner.tags.retain(|t| t.id != tag_id);
         inner.taggings.retain(|(_, _, tid)| *tid != tag_id);
         Ok(())
@@ -187,7 +187,7 @@ impl TagStore for InMemoryTagStore {
         name: &str,
         slug: &str,
     ) -> Result<Tag, TagError> {
-        let mut inner = self.inner.write().unwrap();
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         let tag = inner
             .tags
             .iter_mut()

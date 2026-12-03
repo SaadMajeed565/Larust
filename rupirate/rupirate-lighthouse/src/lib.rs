@@ -180,6 +180,9 @@ impl Lighthouse {
             "--quiet".to_string(),
         ];
         args.extend(self.extra_args.iter().cloned());
+        // `--` ends flag parsing: a URL starting with `--` is then
+        // treated as a positional argument, never as a flag.
+        args.push("--".to_string());
         args.push(self.url.clone());
         args
     }
@@ -298,5 +301,16 @@ mod tests {
             .run()
             .unwrap_err();
         assert!(matches!(err, LighthouseError::BinaryNotFound(_)));
+    }
+
+    #[test]
+    fn leading_dash_url_is_separated_from_lighthouse_flags() {
+        // L7 (QA): a URL starting with `--` would otherwise be parsed
+        // as a Lighthouse flag. A `--` separator must come immediately
+        // before the URL.
+        let args = Lighthouse::new().url("--evil-flag").command_args();
+        let url_pos = args.iter().position(|a| a == "--evil-flag").unwrap();
+        assert_eq!(args[url_pos - 1], "--", "args: {args:?}");
+        assert_eq!(args.last().unwrap(), "--evil-flag");
     }
 }

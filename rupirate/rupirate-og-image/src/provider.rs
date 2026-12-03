@@ -24,7 +24,7 @@ impl ServiceProvider for OgImageServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             Ok(OgImage::from_config(
-                &app.config().section::<OgImageConfig>(),
+                app.config().section::<OgImageConfig>(),
             ))
         });
 

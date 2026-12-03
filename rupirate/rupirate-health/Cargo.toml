@@ -3,6 +3,7 @@ name = "rupirate-health"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Application health checks with a JSON endpoint, for Laravel Rust. A port of spatie/laravel-health."
 keywords = ["laravel", "laravel-rust"]
 

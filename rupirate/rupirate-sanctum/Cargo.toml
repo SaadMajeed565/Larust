@@ -3,6 +3,7 @@ name = "rupirate-sanctum"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "API-token authentication for Laravel Rust, in the spirit of laravel/sanctum — personal access tokens with abilities and expiry, on the framework's RequestGuard."
 keywords = ["laravel", "laravel-rust", "sanctum", "api-tokens", "auth"]
 

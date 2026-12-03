@@ -1,4 +1,3 @@
-use laravel::container::Inject;
 use laravel::http::client;
 use laravel::Application;
 use rupirate_mailcoach_sdk::{Mailcoach, MailcoachSdkServiceProvider, Paginated, Subscriber};

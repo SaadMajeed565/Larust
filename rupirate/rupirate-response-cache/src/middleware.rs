@@ -6,13 +6,17 @@ use crate::response_cache::{CachedResponse, ResponseCache};
 
 /// Cache full GET/HEAD responses in the application cache.
 ///
-/// The cache key is method + URL only, so this middleware must never
-/// cache a request that carries credentials (`Authorization` or
-/// `Cookie` headers), and must never store or serve a response that
-/// sets a cookie or is marked `Cache-Control: private` — otherwise a
-/// signed-in user's page would be served to the next guest asking for
-/// the same URL. Prefer it on public, anonymous route groups; do not
-/// append it to a whole `web` group that serves signed-in pages.
+/// The cache key is method + URL (without the query string) only, so
+/// this middleware must never cache a request that carries credentials
+/// (`Authorization` or `Cookie` headers), and must never store or serve
+/// a response that sets a cookie or is marked `Cache-Control: private`
+/// — otherwise a signed-in user's page would be served to the next
+/// guest asking for the same URL. Prefer it on public, anonymous route
+/// groups; do not append it to a whole `web` group that serves
+/// signed-in pages. Note that two URLs differing only in their query
+/// string share one cache entry, by design: query strings can carry
+/// secrets (password-reset links, signed URLs) that must never persist
+/// in the cache table via the cache key.
 #[middleware]
 pub async fn cache_response(
     cache: Inject<ResponseCache>,

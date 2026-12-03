@@ -14,7 +14,7 @@ pub async fn check(console: &mut Console, health: Inject<Health>) -> laravel::Re
             HealthStatus::Warning => "WARNING",
             HealthStatus::Failed => "FAILED",
         };
-        console.line(&format!("{}: {} — {}", result.name, status, result.message));
+        console.line(format!("{}: {} — {}", result.name, status, result.message));
     }
     if report.status == HealthStatus::Failed {
         return Err(laravel::Error::msg("One or more health checks failed."));

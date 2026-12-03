@@ -4,8 +4,8 @@
 <h1>Settings</h1>
 <table>
     <tr><th>Key</th><th>Value</th></tr>
-    {% for key, value in all %}
-    <tr><td>{{ key }}</td><td>{{ value }}</td></tr>
+    {% for row in rows %}
+    <tr><td>{{ row.key }}</td><td>{{ row.value }}</td></tr>
     {% else %}
     <tr><td colspan="2" class="muted">No settings stored yet.</td></tr>
     {% endfor %}

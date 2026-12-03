@@ -35,6 +35,7 @@ pub struct Backup {
     keep_days: u32,
     include_database: bool,
     database_url: String,
+    exclude_tables: Vec<String>,
 }
 
 impl Backup {
@@ -51,6 +52,7 @@ impl Backup {
             keep_days: config.keep_days,
             include_database: config.include_database,
             database_url: config.database_url.clone(),
+            exclude_tables: parse_exclude_tables(&config.exclude_tables),
         }
     }
 
@@ -76,6 +78,13 @@ impl Backup {
         std::fs::create_dir_all(&self.destination)?;
         let path = self.destination.join(Self::backup_filename(Utc::now()));
         let file = File::create(&path)?;
+        // SECURITY (Phase 3): the archive contains the database — never
+        // leave it group/world-readable under a permissive umask.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
         let mut zip = ZipWriter::new(file);
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         let mut count = 0usize;
@@ -95,7 +104,18 @@ impl Backup {
         if self.include_database {
             if let Some(db_path) = sqlite_path(&self.database_url) {
                 if db_path.is_file() {
-                    add_file(&mut zip, &db_path, "database.sqlite", options)?;
+                    if self.exclude_tables.is_empty() {
+                        add_file(&mut zip, &db_path, "database.sqlite", options)?;
+                    } else {
+                        // M12: archive a sanitized copy, never the live
+                        // file — its sessions table holds usable login IDs.
+                        let sanitized =
+                            sanitized_database_copy(&db_path, &self.exclude_tables)?;
+                        let added =
+                            add_file(&mut zip, &sanitized, "database.sqlite", options);
+                        let _ = std::fs::remove_file(&sanitized);
+                        added?;
+                    }
                     count += 1;
                 }
             }
@@ -142,6 +162,84 @@ impl Backup {
         }
         Ok(removed)
     }
+}
+
+/// Split the comma-separated `BACKUP_EXCLUDE_TABLES` value into table names.
+fn parse_exclude_tables(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Copy a SQLite database, delete every row of the excluded tables from
+/// the copy, and `VACUUM` it so the deleted rows' bytes don't linger in
+/// free pages. The live database is never touched.
+///
+/// Uses the `sqlite3` CLI — the same tool the db-dumper package already
+/// shells out to. Fails closed: a missing CLI, an invalid table name, or
+/// a failed statement aborts the backup instead of archiving live
+/// sessions. Tables that don't exist are skipped, so the exclusion never
+/// breaks a backup of an app without that table.
+fn sanitized_database_copy(db_path: &Path, tables: &[String]) -> laravel::Result<PathBuf> {
+    for table in tables {
+        let mut chars = table.chars();
+        let valid = !table.is_empty()
+            && chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            return Err(laravel::Error::msg(format!(
+                "invalid table name in backup exclusion list: {table}"
+            )));
+        }
+    }
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp = std::env::temp_dir().join(format!(
+        "rupirate-backup-sanitized-{}-{nanos}.sqlite",
+        std::process::id()
+    ));
+    std::fs::copy(db_path, &temp)?;
+    for table in tables {
+        if !sqlite_table_exists(&temp, table)? {
+            continue;
+        }
+        run_sqlite3(&temp, &format!("DELETE FROM \"{table}\";"))?;
+    }
+    run_sqlite3(&temp, "VACUUM;")?;
+    Ok(temp)
+}
+
+fn sqlite_table_exists(db_path: &Path, table: &str) -> laravel::Result<bool> {
+    let out = run_sqlite3(
+        db_path,
+        &format!(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{table}';"
+        ),
+    )?;
+    Ok(out.trim() == "1")
+}
+
+fn run_sqlite3(db_path: &Path, sql: &str) -> laravel::Result<String> {
+    let output = std::process::Command::new("sqlite3")
+        .arg(db_path)
+        .arg(sql)
+        .output()
+        .map_err(|error| {
+            laravel::Error::msg(format!(
+                "sqlite3 CLI is required to exclude tables from backups: {error}"
+            ))
+        })?;
+    if !output.status.success() {
+        return Err(laravel::Error::msg(format!(
+            "sqlite3 {sql} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Path of the SQLite database file for a `sqlite:` URL, if any.
@@ -206,7 +304,7 @@ pub fn zip_entry_names(path: &Path) -> laravel::Result<Vec<String>> {
     let mut archive = zip::ZipArchive::new(file)?;
     let mut names = Vec::with_capacity(archive.len());
     for i in 0..archive.len() {
-        names.push(archive.by_index(i)?.name().to_string());
+        names.push(archive.by_index(i)?.name()?.to_string());
     }
     Ok(names)
 }
@@ -224,6 +322,49 @@ pub fn zip_entry_bytes(path: &Path, name: &str) -> laravel::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
+
+    /// Run the `sqlite3` CLI against a database file, returning stdout.
+    fn sqlite3(db: &Path, sql: &str) -> String {
+        let output = Command::new("sqlite3")
+            .arg(db)
+            .arg(sql)
+            .output()
+            .expect("sqlite3 CLI must be installed for backup tests");
+        assert!(
+            output.status.success(),
+            "sqlite3 {sql} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    fn make_db(dir: &Path) -> PathBuf {
+        let db = dir.join("app.sqlite");
+        sqlite3(
+            &db,
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, payload TEXT); \
+             CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT); \
+             INSERT INTO sessions VALUES ('sess-live-1', 'secret-payload-1'), ('sess-live-2', 'secret-payload-2'); \
+             INSERT INTO users VALUES (1, 'Ada');",
+        );
+        db
+    }
+
+    fn backup_config(dir: &Path, db: &Path, exclude_tables: &str) -> BackupConfig {
+        BackupConfig {
+            sources: dir.join("src").to_string_lossy().into_owned(),
+            destination: dir.join("out").to_string_lossy().into_owned(),
+            keep_days: 30,
+            include_database: true,
+            database_url: format!("sqlite://{}?mode=rwc", db.display()),
+            exclude_tables: exclude_tables.to_string(),
+        }
+    }
+
+    fn extract_db_bytes(result: &BackupResult) -> Vec<u8> {
+        zip_entry_bytes(&result.path, "database.sqlite").unwrap()
+    }
 
     #[test]
     fn backup_filename_format() {
@@ -242,6 +383,76 @@ mod tests {
         assert_eq!(sqlite_path(""), None);
     }
 
+    /// M12 (QA-REPORT): backups must not contain live session IDs. The
+    /// sessions table is excluded from the archived database copy, while
+    /// every other table is kept intact.
+    #[test]
+    fn backup_excludes_sessions_table_from_database_copy() {
+        let dir = std::env::temp_dir().join("rupirate-backup-test-exclude-sessions");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.txt"), b"hello").unwrap();
+        let db = make_db(&dir);
+
+        let result = Backup::new(&backup_config(&dir, &db, "sessions"))
+            .run()
+            .unwrap();
+        let archived = dir.join("archived.sqlite");
+        std::fs::write(&archived, extract_db_bytes(&result)).unwrap();
+
+        assert_eq!(
+            sqlite3(&archived, "SELECT COUNT(*) FROM sessions;"),
+            "0",
+            "archived database must hold no live sessions"
+        );
+        assert_eq!(
+            sqlite3(&archived, "SELECT COUNT(*) FROM users;"),
+            "1",
+            "other tables must survive the exclusion"
+        );
+        assert_eq!(
+            sqlite3(&archived, "SELECT name FROM users WHERE id = 1;"),
+            "Ada"
+        );
+        // The live database is untouched by the backup.
+        assert_eq!(sqlite3(&db, "SELECT COUNT(*) FROM sessions;"), "2");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Excluding a table that does not exist must not fail the backup.
+    #[test]
+    fn backup_exclude_missing_table_is_a_noop() {
+        let dir = std::env::temp_dir().join("rupirate-backup-test-exclude-missing");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.txt"), b"hello").unwrap();
+        let db = make_db(&dir);
+
+        let result = Backup::new(&backup_config(&dir, &db, "no_such_table"))
+            .run()
+            .unwrap();
+        let archived = dir.join("archived.sqlite");
+        std::fs::write(&archived, extract_db_bytes(&result)).unwrap();
+        assert_eq!(sqlite3(&archived, "SELECT COUNT(*) FROM sessions;"), "2");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An empty exclusion list keeps the old behaviour (whole DB archived).
+    #[test]
+    fn backup_exclude_empty_keeps_whole_database() {
+        let dir = std::env::temp_dir().join("rupirate-backup-test-exclude-empty");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.txt"), b"hello").unwrap();
+        let db = make_db(&dir);
+
+        let result = Backup::new(&backup_config(&dir, &db, "")).run().unwrap();
+        let archived = dir.join("archived.sqlite");
+        std::fs::write(&archived, extract_db_bytes(&result)).unwrap();
+        assert_eq!(sqlite3(&archived, "SELECT COUNT(*) FROM sessions;"), "2");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn zip_round_trip() {
         let dir = std::env::temp_dir().join("rupirate-backup-test-zip");
@@ -256,6 +467,7 @@ mod tests {
             keep_days: 30,
             include_database: false,
             database_url: String::new(),
+            exclude_tables: String::new(),
         };
         let backup = Backup::new(&config);
         let result = backup.run().unwrap();
@@ -267,6 +479,33 @@ mod tests {
         assert!(names.contains(&"sub/b.txt".to_string()));
         assert_eq!(zip_entry_bytes(&result.path, "a.txt").unwrap(), b"hello");
         assert_eq!(backup.list().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_archive_is_owner_only() {
+        // SECURITY (Phase 3): a backup archive contains the database
+        // (password hashes and all) — it must not be world-readable
+        // under a permissive umask.
+        let dir = std::env::temp_dir().join("rupirate-backup-test-perms");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), b"hello").unwrap();
+        let config = BackupConfig {
+            sources: dir.to_string_lossy().into_owned(),
+            destination: dir.join("out").to_string_lossy().into_owned(),
+            keep_days: 30,
+            include_database: false,
+            database_url: String::new(),
+            exclude_tables: String::new(),
+        };
+        let result = Backup::new(&config).run().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&result.path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "backup archive must be owner-only, got {mode:o}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -27,7 +27,7 @@ impl ServiceProvider for SiteSearchServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             Ok(SiteSearch::from_config(
-                &app.config().section::<SiteSearchConfig>(),
+                app.config().section::<SiteSearchConfig>(),
             ))
         });
 

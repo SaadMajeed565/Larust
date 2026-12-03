@@ -26,7 +26,7 @@ impl ServiceProvider for MarkdownServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             let config = app.config().section::<MarkdownConfig>();
-            Ok(Markdown::from_config(&config))
+            Ok(Markdown::from_config(config))
         });
 
         // Discovers the `#[command]` functions in this crate.

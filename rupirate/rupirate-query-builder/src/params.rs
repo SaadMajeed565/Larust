@@ -225,6 +225,7 @@ pub fn percent_decode(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn parses_filters_sorts_and_pagination() {
@@ -285,4 +286,17 @@ mod tests {
         assert!(params.filters.is_empty());
         assert!(params.sorts.is_empty());
     }
+
+    proptest! {
+        #[test]
+        fn fuzz_query_string_parse_never_panics(s in ".*") {
+            let params = QueryParams::from_query_str(&s);
+            // Page numbers/sizes stay in sane ranges after parsing.
+            prop_assert!(params.page_number >= 1);
+            if let Some(size) = params.page_size {
+                prop_assert!(size >= 1);
+            }
+        }
+    }
+
 }

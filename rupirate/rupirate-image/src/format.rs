@@ -2,7 +2,9 @@ use std::path::Path;
 
 /// An image encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default)]
 pub enum Format {
+    #[default]
     Png,
     Jpeg {
         /// Quality 1–100 (ignored for other formats).
@@ -75,11 +77,6 @@ impl Format {
     }
 }
 
-impl Default for Format {
-    fn default() -> Self {
-        Format::Png
-    }
-}
 
 impl std::fmt::Display for Format {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

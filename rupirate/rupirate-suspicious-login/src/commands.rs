@@ -13,7 +13,7 @@ pub async fn list(
 ) -> laravel::Result<()> {
     let known = login.known_logins(&user_id);
     if known.is_empty() {
-        console.line(&format!("No known logins for {user_id}."));
+        console.line(format!("No known logins for {user_id}."));
         return Ok(());
     }
     let rows: Vec<[String; 4]> = known
@@ -40,6 +40,6 @@ pub async fn forget(
     login: Inject<SuspiciousLogin>,
 ) -> laravel::Result<()> {
     login.forget_user(&user_id);
-    console.success(&format!("Forgot known logins for {user_id}."));
+    console.success(format!("Forgot known logins for {user_id}."));
     Ok(())
 }

@@ -3,6 +3,7 @@ name = "rupirate-tenancy"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Multi-tenancy for Laravel Rust, in the spirit of stancl/tenancy: tenant identification, per-tenant database connections, and cache/storage/queue scoping."
 keywords = ["laravel", "laravel-rust", "tenancy", "multi-tenant"]
 

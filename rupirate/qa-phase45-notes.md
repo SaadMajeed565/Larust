@@ -61,3 +61,22 @@ MUTANTS: cargo-mutants 27.1.0 installed; permission run restarted with TMPDIR ou
 - F12 Medium: concurrent SQLite writes -> 500s (busy timeout); POST create not transactional (partial writes).
 - F13 Low: /tools/dump-pg served stale cached dump during PG outage (dump endpoints cached).
 - F14 Low (testbed): /admin/settings 500 (template unpack bug).
+
+## Phase 5 — Mutants (permission COMPLETE 2026-12-03 ~04:45 UTC)
+cargo-mutants 27.1.0, `cargo mutants -p rupirate-permission --timeout 300 --no-times`:
+50 tested: 7 missed, 33 caught, 10 unviable. Log: qa-phase45-mutants-permission.log.
+Missed (all killed by new tests, commits a83e0d1 + 0bb1b59):
+1. commands.rs:33 cache_reset -> Ok(()) — killed by cache_reset_clears_stale_permissions.
+2. permissions.rs:29 now -> Default — killed by created_timestamps_are_real_times_not_defaults.
+3. permissions.rs:176 revoke_permission -> Ok(()) — killed by revoke_permission_removes_direct_permission.
+4. permissions.rs:275 has_any_role -> Ok(true) — killed by has_any_role_is_false_without_matching_roles.
+5. permissions.rs:290 can -> Ok(true) — killed by can_is_false_without_the_permission.
+6. permissions.rs:294 has_any_permission -> Ok(true) — killed by has_any_permission_is_false_without_matching_permissions.
+7. permissions.rs:309 forget_cached_permissions -> () — killed by cache_reset_clears_stale_permissions (command clears via that method; verified individually: test FAILED under the mutant).
+Verification: applied all 5 first mutants at once -> exactly the 5 new tests failed, 4 originals passed; has_any_permission and forget mutants verified individually; reverted; suite green (10 tests).
+Other packages: mailcoach-sdk/activitylog/tenancy/socialite NOT finished in-session; unattended chain running (qa-phase45-mutants-chain.sh, logs qa-phase45-mutants-<pkg>.log).
+Workspace cargo check: exit 0, only pre-existing warnings (spreadsheet-ods:334, crawler:290, honeypot:140).
+
+## Final findings list (F1-F14 as in notes above, plus)
+- F15 Medium: permission's 4 original tests never asserted a false outcome or a revocation/cache-clear effect — 7/50 mutants survived (all now killed by 6 new tests).
+- F16 Info: a concurrent worker's `git reset` dropped committed QA work (32d02e9); re-committed as 5becb56. Shared-master resets need coordination.

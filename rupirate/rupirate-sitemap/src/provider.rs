@@ -27,7 +27,7 @@ impl ServiceProvider for SitemapServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             Ok(Sitemap::from_config(
-                &app.config().section::<SitemapConfig>(),
+                app.config().section::<SitemapConfig>(),
             ))
         });
 

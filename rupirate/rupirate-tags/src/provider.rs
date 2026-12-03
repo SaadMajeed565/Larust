@@ -27,7 +27,7 @@ impl ServiceProvider for TagsServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             Ok(TagService::new(
-                &app.config().section::<TagsConfig>(),
+                app.config().section::<TagsConfig>(),
             ))
         });
 

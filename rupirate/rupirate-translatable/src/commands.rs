@@ -9,7 +9,7 @@ pub async fn locales(
     console: &mut Console,
     service: Inject<TranslatableService>,
 ) -> laravel::Result<()> {
-    console.line(&format!("Default locale: {}", service.default_locale()));
-    console.line(&format!("Fallback locale: {}", service.fallback_locale()));
+    console.line(format!("Default locale: {}", service.default_locale()));
+    console.line(format!("Fallback locale: {}", service.fallback_locale()));
     Ok(())
 }

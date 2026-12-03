@@ -324,6 +324,7 @@ impl GroupBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     const SAMPLE: &str = "\
 User-agent: Googlebot
@@ -400,4 +401,22 @@ Sitemap: https://example.com/sitemap.xml
         assert!(robots.is_allowed("*", "/admin/login"));
         assert_eq!(robots.sitemaps().len(), 1);
     }
+
+    proptest! {
+        #[test]
+        fn fuzz_parse_never_panics_and_round_trips(s in ".*") {
+            let robots = RobotsTxt::parse(&s);
+            // Querying must never panic on any input.
+            let _ = robots.is_allowed("*", "/x");
+            let _ = robots.is_allowed("Googlebot", "/admin");
+            let _ = robots.crawl_delay("*");
+            let _ = robots.sitemaps();
+            // Generated text re-parses to the same decisions.
+            let text = robots.to_text();
+            let reparsed = RobotsTxt::parse(&text);
+            prop_assert_eq!(robots.is_allowed("*", "/x"), reparsed.is_allowed("*", "/x"));
+            prop_assert_eq!(robots.is_allowed("*", "/admin"), reparsed.is_allowed("*", "/admin"));
+        }
+    }
+
 }

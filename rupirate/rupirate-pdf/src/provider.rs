@@ -23,7 +23,7 @@ impl ServiceProvider for PdfServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            Ok(PdfRenderer::new(&app.config().section::<PdfConfig>()))
+            Ok(PdfRenderer::new(app.config().section::<PdfConfig>()))
         });
 
         // Discovers the `#[command]` functions in this crate.

@@ -24,6 +24,14 @@ pub struct BackupConfig {
     #[env("BACKUP_INCLUDE_DATABASE", default = true)]
     pub include_database: bool,
 
+    /// Comma-separated tables whose rows are deleted from the archived
+    /// database copy (default `sessions`: a backup holding live session
+    /// IDs hands out usable login cookies). The live database is never
+    /// modified — the exclusion runs on a temporary copy. Empty disables
+    /// the exclusion and archives the whole database.
+    #[env("BACKUP_EXCLUDE_TABLES", default = "sessions")]
+    pub exclude_tables: String,
+
     /// Database URL, used to locate the SQLite file for the dump.
     #[env("DATABASE_URL", default = "")]
     pub database_url: String,

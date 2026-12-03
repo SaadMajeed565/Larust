@@ -3,7 +3,7 @@
 //! Spatie `spatie/laravel-site-search` style: an in-memory inverted index
 //! over documents (pages, models, anything implementing [`Searchable`]).
 //!
-//! ```ignore
+//! ```rust
 //! use rupirate_site_search::{Document, SiteSearch};
 //!
 //! let search = SiteSearch::new();

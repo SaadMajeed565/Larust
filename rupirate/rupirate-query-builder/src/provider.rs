@@ -24,7 +24,7 @@ impl ServiceProvider for QueryBuilderServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             Ok(QueryBuilderService::new(
-                &app.config().section::<QueryBuilderConfig>(),
+                app.config().section::<QueryBuilderConfig>(),
             ))
         });
     }

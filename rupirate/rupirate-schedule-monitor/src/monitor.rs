@@ -118,7 +118,7 @@ impl ScheduleMonitor {
         self.inner
             .graces
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(name.into(), grace);
     }
 
@@ -126,7 +126,7 @@ impl ScheduleMonitor {
         self.inner
             .graces
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(name)
             .copied()
             .unwrap_or(self.inner.grace)
@@ -151,7 +151,7 @@ impl ScheduleMonitor {
         self.inner
             .expressions
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(name.to_string(), expression.to_string());
     }
 
@@ -239,7 +239,7 @@ impl ScheduleMonitor {
     }
 
     fn record(&self, run: TaskRun) {
-        let mut runs = self.inner.runs.write().unwrap();
+        let mut runs = self.inner.runs.write().unwrap_or_else(|e| e.into_inner());
         let entry = runs.entry(run.name.clone()).or_default();
         entry.push(run);
         let retention = self.inner.retention;
@@ -254,7 +254,7 @@ impl ScheduleMonitor {
         self.inner
             .runs
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(name)
             .cloned()
             .unwrap_or_default()
@@ -271,7 +271,7 @@ impl ScheduleMonitor {
             .inner
             .runs
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .keys()
             .cloned()
             .collect();
@@ -293,7 +293,7 @@ impl ScheduleMonitor {
                         .inner
                         .expressions
                         .read()
-                        .unwrap()
+                        .unwrap_or_else(|e| e.into_inner())
                         .get(name)
                         .cloned()
                         .unwrap_or_default(),

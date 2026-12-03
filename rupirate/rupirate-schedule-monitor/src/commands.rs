@@ -33,7 +33,7 @@ pub async fn list(
         .collect();
     console.table(
         ["Task", "Last status", "Last run", "Duration"],
-        rows.iter().map(|row| row.clone()),
+        rows.iter().cloned(),
     );
     Ok(())
 }
@@ -50,7 +50,7 @@ pub async fn check(
         Ok(())
     } else {
         for issue in &issues {
-            console.error(&issue.describe());
+            console.error(issue.describe());
         }
         Err(laravel::Error::msg(format!(
             "{} monitored task(s) need attention",

@@ -41,8 +41,32 @@ impl Conversion {
     }
 
     /// File name of the converted file, e.g. `thumb-photo.jpg`.
+    /// Both parts are sanitized to a single path segment, so a
+    /// caller-supplied conversion name or file name cannot escape the
+    /// conversions directory with `../`.
     pub fn file_name(&self, original: &str) -> String {
-        format!("{}-{}", self.name, original)
+        format!(
+            "{}-{}",
+            sanitize_file_name(&self.name),
+            sanitize_file_name(original)
+        )
+    }
+}
+
+/// Reduce a caller-supplied file name to a single safe path segment:
+/// everything up to the last `/` or `\` is dropped, so `../`, absolute
+/// paths, and Windows-style traversals can never escape the directory
+/// it is joined onto. Empty, `.`, and `..` results become `"file"`.
+pub fn sanitize_file_name(file_name: &str) -> String {
+    let base = file_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    if base.is_empty() || base == "." || base == ".." {
+        "file".to_string()
+    } else {
+        base.to_string()
     }
 }
 

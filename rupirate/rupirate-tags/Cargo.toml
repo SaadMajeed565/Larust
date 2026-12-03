@@ -3,6 +3,7 @@ name = "rupirate-tags"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Tag models for Laravel Rust, Spatie Tags style."
 keywords = ["laravel", "laravel-rust", "tags", "tagging"]
 

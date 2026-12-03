@@ -99,41 +99,41 @@ impl Tenancy {
     /// Find a tenant by id, on the central connection.
     pub async fn find(&self, id: &str) -> laravel::Result<Option<Tenant>> {
         let central = db::manager().default_connection_name();
-        Ok(Tenant::query()
+        Tenant::query()
             .connection(central)
             .filter(Tenant::id.eq(id.to_owned()))
             .first()
-            .await?)
+            .await
     }
 
     /// Find a tenant by domain, on the central connection.
     pub async fn find_by_domain(&self, domain: &str) -> laravel::Result<Option<Tenant>> {
         let central = db::manager().default_connection_name();
-        Ok(Tenant::query()
+        Tenant::query()
             .connection(central)
             .filter(Tenant::domain.eq(domain.to_owned()))
             .first()
-            .await?)
+            .await
     }
 
     /// Every tenant, on the central connection.
     pub async fn all(&self) -> laravel::Result<Vec<Tenant>> {
         let central = db::manager().default_connection_name();
-        Ok(Tenant::query()
+        Tenant::query()
             .connection(central)
             .order_by(Tenant::id.asc())
             .get()
-            .await?)
+            .await
     }
 
     /// Create a tenant record on the central connection.
     pub async fn create(&self, id: &str, domain: &str, database: &str) -> laravel::Result<Tenant> {
-        Ok(create!(Tenant {
+        create!(Tenant {
             id: id.to_owned(),
             domain: domain.to_owned(),
             database: database.to_owned(),
         })
-        .await?)
+        .await
     }
 
     /// Make a tenant current for the rest of the request (or command):
@@ -155,14 +155,14 @@ impl Tenancy {
         let already = self
             .registered
             .read()
-            .expect("the tenancy registry is not poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .contains(&name);
         if !already {
             let url = self.database_url(tenant);
             db::manager().add_connection(name.clone(), ConnectionConfig::new(url));
             self.registered
                 .write()
-                .expect("the tenancy registry is not poisoned")
+                .unwrap_or_else(|e| e.into_inner())
                 .insert(name);
         }
     }
@@ -194,7 +194,7 @@ impl Tenancy {
         db::manager().remove_connection(&name);
         self.registered
             .write()
-            .expect("the tenancy registry is not poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&name);
         context::forget(TENANT_CONTEXT_KEY);
         Ok(())

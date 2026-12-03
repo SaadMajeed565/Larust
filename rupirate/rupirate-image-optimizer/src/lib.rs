@@ -118,7 +118,7 @@ fn binary_exists(binary: &Path) -> bool {
         binary.is_file()
     } else {
         // A bare name: search PATH.
-        std::env::var_os("PATH").map_or(false, |paths| {
+        std::env::var_os("PATH").is_some_and(|paths| {
             std::env::split_paths(&paths).any(|dir| {
                 let candidate = dir.join(binary);
                 candidate.is_file()

@@ -81,14 +81,21 @@ impl ResponseCache {
     }
 
     /// The cache key for a method + URL pair (same format as [`Self::key_for`]).
+    ///
+    /// The query string is stripped from the URL before keying: secrets
+    /// in query strings (password-reset links, signed URLs) must never
+    /// persist in the cache table via the cache key, and two URLs that
+    /// differ only in their query string are the same cache entry.
     pub fn key_for_url(&self, method: &str, url: &str) -> String {
-        format!("{}:{}:{}", self.prefix, method, url)
+        let without_query = url.split(['?', '#']).next().unwrap_or(url);
+        format!("{}:{}:{}", self.prefix, method, without_query)
     }
 
-    /// The cache key for a request: method + full URL, under the prefix.
-    /// Different query strings are different entries.
+    /// The cache key for a request: method + URL *without* the query
+    /// string, under the prefix. Different query strings are the same
+    /// entry (see [`Self::key_for_url`]).
     pub fn key_for(&self, request: &Request) -> String {
-        self.key_for_url(request.method().as_str(), &request.full_url())
+        self.key_for_url(request.method().as_str(), &request.url())
     }
 
     /// Only GET and HEAD requests are cacheable.
@@ -186,6 +193,24 @@ mod tests {
         assert!(cache.is_enabled());
         assert_eq!(cache.ttl(), Duration::from_secs(60));
         assert!(cache.adds_cache_header());
+    }
+
+    #[test]
+    fn cache_key_excludes_the_query_string() {
+        // M11 (QA): secrets in query strings (password-reset links,
+        // signed URLs) must never persist in the cache table via the
+        // cache key. Different query strings are the same entry.
+        let cache = cache();
+        let secret = cache.key_for_url(
+            "GET",
+            "http://127.0.0.1:8000/blog?leak=CANARY_SECRET_TOKEN",
+        );
+        let other = cache.key_for_url("GET", "http://127.0.0.1:8000/blog?page=2");
+        let plain = cache.key_for_url("GET", "http://127.0.0.1:8000/blog");
+        assert_eq!(secret, other);
+        assert_eq!(secret, plain);
+        assert!(!secret.contains("CANARY_SECRET_TOKEN"));
+        assert!(!secret.contains('?'));
     }
 
     #[test]

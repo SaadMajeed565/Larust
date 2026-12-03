@@ -311,4 +311,30 @@ mod tests {
         assert!(signer().is_valid(&signed));
         assert!(!signer().is_valid("https://example.com/x"));
     }
+
+    #[test]
+    fn tampering_with_any_part_fails() {
+        // SECURITY (Phase 3 regression): every part of the URL is
+        // covered by the signature — path, query values, expiry, and
+        // the signature itself.
+        let signed = signer().sign("https://example.com/x?foo=bar&n=1", 4_000_000_000);
+        assert!(signer().verify(&signed).is_ok());
+        assert!(signer().verify(&signed.replace("/x?", "/y?")).is_err());
+        assert!(signer().verify(&signed.replace("foo=bar", "foo=baz")).is_err());
+        assert!(signer().verify(&signed.replace("n=1", "n=2")).is_err());
+        assert!(signer().verify(&format!("{signed}&extra=1")).is_err());
+        assert!(signer()
+            .verify(&signed.replace("4000000000", "4000000001"))
+            .is_err());
+        // Reordering query params changes the signed string.
+        let reordered = signed.replace("foo=bar&n=1", "n=1&foo=bar");
+        assert_ne!(signed, reordered);
+        assert!(signer().verify(&reordered).is_err());
+        // An expired URL is rejected as expired, not as a bad signature.
+        let old = signer().sign("https://example.com/x", 1);
+        assert!(matches!(
+            signer().verify(&old).unwrap_err(),
+            UrlSignerError::Expired { .. }
+        ));
+    }
 }

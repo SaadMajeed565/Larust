@@ -27,7 +27,7 @@ impl ServiceProvider for ScheduleMonitorServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             Ok(ScheduleMonitor::new(
-                &app.config().section::<ScheduleMonitorConfig>(),
+                app.config().section::<ScheduleMonitorConfig>(),
             ))
         });
 

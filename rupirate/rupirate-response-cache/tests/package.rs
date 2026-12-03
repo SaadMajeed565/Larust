@@ -68,7 +68,11 @@ async fn second_request_is_served_from_cache(app: Application) {
 }
 
 #[laravel::test(app = create)]
-async fn query_strings_are_separate_entries(app: Application) {
+async fn query_strings_share_one_entry(app: Application) {
+    // M11 (QA): the query string is excluded from the cache key, so
+    // two URLs differing only in their query string are the SAME
+    // entry. Query strings can carry secrets (password-reset links,
+    // signed URLs) that must never persist in the cache table.
     app.get("/counted?x=1")
         .await
         .assert_ok()
@@ -79,12 +83,20 @@ async fn query_strings_are_separate_entries(app: Application) {
         .assert_ok()
         .assert_see("1")
         .assert_header("x-cache", "HIT");
-    // A different query string is a different entry.
+    // A different query string is the same entry: served from cache,
+    // the handler does not run again.
     app.get("/counted?x=2")
         .await
         .assert_ok()
-        .assert_see("2")
-        .assert_header("x-cache", "MISS");
+        .assert_see("1")
+        .assert_header("x-cache", "HIT");
+    // A secret in the query string is still served from the same entry
+    // and never becomes part of the cache key.
+    app.get("/counted?token=CANARY_SECRET_TOKEN")
+        .await
+        .assert_ok()
+        .assert_see("1")
+        .assert_header("x-cache", "HIT");
 }
 
 #[laravel::test(app = create)]

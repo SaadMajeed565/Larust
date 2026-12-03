@@ -12,6 +12,9 @@ pub async fn handle_example(event: Event<ExampleEvent>) {
 }
 
 /// Log every verified Stripe webhook the cashier route dispatches.
+/// Only the event type (and the IDs of the two modelled events) is logged:
+/// logging the whole event (L4) wrote customer PII — e.g. the customer's
+/// email on `customer.created` — into the server log.
 #[listener]
 pub async fn log_stripe_webhook(event: Event<WebhookReceived>) -> laravel::Result<()> {
     match &event.event {
@@ -21,11 +24,8 @@ pub async fn log_stripe_webhook(event: Event<WebhookReceived>) -> laravel::Resul
         WebhookEvent::SubscriptionDeleted(sub) => {
             info!(subscription_id = sub.id, "stripe webhook: subscription deleted");
         }
-        WebhookEvent::Unknown { kind, .. } => {
-            info!(kind, "stripe webhook: unknown event type");
-        }
         other => {
-            info!(?other, "stripe webhook received");
+            info!(kind = other.kind(), "stripe webhook received");
         }
     }
     Ok(())

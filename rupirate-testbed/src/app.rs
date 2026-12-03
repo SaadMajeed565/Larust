@@ -34,7 +34,7 @@ use rupirate_scout::ScoutServiceProvider;
 use rupirate_scramble::ScrambleServiceProvider;
 use rupirate_settings::SettingsServiceProvider;
 use rupirate_site_search::{SiteSearch, SiteSearchServiceProvider};
-use rupirate_sitemap::SitemapServiceProvider;
+use rupirate_sitemap::{Sitemap, SitemapServiceProvider};
 use rupirate_socialite::SocialiteServiceProvider;
 use rupirate_suspicious_login::SuspiciousLoginServiceProvider;
 use rupirate_tags::{DbTagStore, TagService, TagsConfig, TagsServiceProvider};
@@ -179,9 +179,21 @@ pub fn configure() -> ApplicationBuilder {
             let health = app.resolve::<Health>().await?;
             health.register(PostsExistCheck);
 
-            // Old URL -> new URL (missing-page-redirector).
+            // Old URL -> new URL (missing-page-redirector). The redirector
+            // matches exactly, so the trailing-slash form needs its own rule
+            // (L9: /old-blog/ 404'd while /old-blog redirected).
             let redirector = app.resolve::<Redirector>().await?;
             redirector.register(RedirectRule::new("/old-blog", "/blog"));
+            redirector.register(RedirectRule::new("/old-blog/", "/blog"));
+
+            // Sitemap (L9): the service starts empty, so seed it at boot
+            // with the homepage, the blog index, and the first 1000
+            // published posts — the same best-effort pattern as the
+            // site-search boot index below (before the first migrate the
+            // table does not exist yet and the seed is skipped).
+            let sitemap = app.resolve::<Sitemap>().await?;
+            sitemap.add_url_mut("/");
+            sitemap.add_url_mut("/blog");
 
             // Seed the in-memory site-search index: it lives in this process
             // only, so it must be (re)filled at boot — the seed command and
@@ -203,6 +215,7 @@ pub fn configure() -> ApplicationBuilder {
                             &post.body,
                             format!("/blog/{}", post.slug),
                         ));
+                        sitemap.add_url_mut(format!("/blog/{}", post.slug));
                     }
                     tracing::info!(indexed = posts.len(), "site-search index seeded at boot");
                 }

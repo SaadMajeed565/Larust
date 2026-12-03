@@ -76,6 +76,10 @@ fn format_addresses(addresses: &[Address]) -> Vec<String> {
 
 /// Build the Mailcoach `transactional-mails/send` payload from an email's
 /// parts. Pure, so it is unit-testable without a rendered `Email`.
+/// The nine arguments are the email's parts; grouping them into a
+/// struct would break this public helper's callers, so the
+/// too-many-arguments lint is allowed here by design.
+#[allow(clippy::too_many_arguments)]
 pub fn build_payload(
     from: &str,
     to: &[String],

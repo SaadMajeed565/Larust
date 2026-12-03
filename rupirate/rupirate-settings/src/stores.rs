@@ -125,17 +125,17 @@ impl MemoryStore {
 
 impl SettingsStore for MemoryStore {
     async fn all(&self) -> laravel::Result<HashMap<String, Value>> {
-        Ok(self.values.read().expect("settings lock poisoned").clone())
+        Ok(self.values.read().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
     async fn get(&self, key: &str) -> laravel::Result<Option<Value>> {
-        Ok(self.values.read().expect("settings lock poisoned").get(key).cloned())
+        Ok(self.values.read().unwrap_or_else(|e| e.into_inner()).get(key).cloned())
     }
 
     async fn set(&self, key: &str, value: &Value) -> laravel::Result<()> {
         self.values
             .write()
-            .expect("settings lock poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .insert(key.to_owned(), value.clone());
         Ok(())
     }
@@ -144,7 +144,7 @@ impl SettingsStore for MemoryStore {
         Ok(self
             .values
             .write()
-            .expect("settings lock poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .remove(key)
             .is_some())
     }

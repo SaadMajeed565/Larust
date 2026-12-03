@@ -81,8 +81,6 @@ pub fn parse_device(user_agent: &str) -> String {
         "Chrome"
     } else if ua.contains("firefox/") {
         "Firefox"
-    } else if ua.contains("safari/") && ua.contains("version/") {
-        "Safari"
     } else if ua.contains("safari/") {
         "Safari"
     } else {
@@ -202,14 +200,14 @@ impl LoginStore for InMemoryLoginStore {
     fn known_logins(&self, user_id: &str) -> Vec<LoginRecord> {
         self.records
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(user_id)
             .cloned()
             .unwrap_or_default()
     }
 
     fn record(&self, record: LoginRecord) {
-        let mut records = self.records.write().unwrap();
+        let mut records = self.records.write().unwrap_or_else(|e| e.into_inner());
         let entry = records.entry(record.user_id.clone()).or_default();
         if let Some(existing) = entry
             .iter_mut()
@@ -224,7 +222,7 @@ impl LoginStore for InMemoryLoginStore {
     }
 
     fn forget_user(&self, user_id: &str) {
-        self.records.write().unwrap().remove(user_id);
+        self.records.write().unwrap_or_else(|e| e.into_inner()).remove(user_id);
     }
 }
 

@@ -3,6 +3,8 @@ name = "rupirate-data"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Typed data objects (DTOs) with validation rules and transformers for Laravel Rust."
+repository = "https://github.com/SaadMajeed565/Larust"
 
 [lib]
 name = "rupirate_data"

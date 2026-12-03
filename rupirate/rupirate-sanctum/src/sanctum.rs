@@ -130,22 +130,22 @@ impl Sanctum {
 
     /// Revoke every token belonging to a user. Returns how many were revoked.
     pub async fn revoke_all_for<U: Authenticatable>(&self, user: &U) -> laravel::Result<u64> {
-        Ok(PersonalAccessToken::query()
+        PersonalAccessToken::query()
             .filter(
                 PersonalAccessToken::tokenable_type
                     .eq(std::any::type_name::<U>().to_owned())
                     & PersonalAccessToken::tokenable_id.eq(id_string(&user.auth_id())),
             )
             .delete()
-            .await?)
+            .await
     }
 
     /// Delete every expired token. Returns how many were deleted.
     pub async fn prune_expired(&self) -> laravel::Result<u64> {
-        Ok(PersonalAccessToken::query()
+        PersonalAccessToken::query()
             .filter(PersonalAccessToken::expires_at.lt(Timestamp::now()))
             .delete()
-            .await?)
+            .await
     }
 }
 

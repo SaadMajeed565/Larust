@@ -214,7 +214,7 @@ impl SslCertificate {
             .ok_or(SslCertificateError::NoCertificates)?;
         let cert = Certificate::from_der(leaf.as_ref())?;
         // Best-effort clean shutdown; ignore errors.
-        let _ = conn.send_close_notify();
+        conn.send_close_notify();
         Ok(cert)
     }
 }

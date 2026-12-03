@@ -32,7 +32,7 @@ impl TenantStorage {
     /// The path as stored: under the tenant's directory while one is current.
     pub fn path(&self, path: &str) -> String {
         match Tenancy::current_id() {
-            Some(id) => format!("{}/{}/{}", self.prefix, id, path.trim_start_matches('/')),
+            Some(id) => scoped_path(&self.prefix, &id, path),
             None => path.to_owned(),
         }
     }
@@ -62,8 +62,61 @@ impl TenantStorage {
 
     /// Delete a tenant's whole directory, with everything in it.
     pub async fn delete_tenant_directory(&self, tenant_id: &str) -> laravel::Result<()> {
+        // The id is one path segment: separators become `_`, so a
+        // crafted id cannot widen the deletion to another directory.
+        let safe_id = tenant_id.replace(['/', '\\'], "_");
         storage::disk(&self.disk)?
-            .delete_directory(&format!("{}/{}", self.prefix, tenant_id))
+            .delete_directory(&format!("{}/{}", self.prefix, safe_id))
             .await
+    }
+}
+
+/// Join a prefix, tenant id, and relative path while keeping the
+/// result inside the tenant's directory: `..` components in the path
+/// are dropped, and separators in the tenant id become `_`, so a
+/// crafted path or id can never escape to another tenant's directory
+/// (or the central one).
+fn scoped_path(prefix: &str, tenant_id: &str, path: &str) -> String {
+    use std::path::{Component, Path};
+    let safe_id = tenant_id.replace(['/', '\\'], "_");
+    let mut out = format!("{prefix}/{safe_id}");
+    for component in Path::new(path).components() {
+        if let Component::Normal(segment) = component {
+            out.push('/');
+            out.push_str(&segment.to_string_lossy());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tenant_paths_cannot_escape_with_dotdot() {
+        // SECURITY (Phase 3): a ../ in a tenant storage path must not
+        // reach another tenant's (or the central) directory.
+        assert_eq!(
+            scoped_path("tenants", "acme", "invoices/1.pdf"),
+            "tenants/acme/invoices/1.pdf"
+        );
+        assert_eq!(
+            scoped_path("tenants", "acme", "../../other/x.pdf"),
+            "tenants/acme/other/x.pdf"
+        );
+        assert_eq!(
+            scoped_path("tenants", "acme", "/invoices/1.pdf"),
+            "tenants/acme/invoices/1.pdf"
+        );
+        assert_eq!(
+            scoped_path("tenants", "acme", "a/../../b.pdf"),
+            "tenants/acme/a/b.pdf"
+        );
+        assert_eq!(
+            scoped_path("tenants", "a/b", "x.pdf"),
+            "tenants/a_b/x.pdf"
+        );
+        assert_eq!(scoped_path("tenants", "acme", ""), "tenants/acme");
     }
 }

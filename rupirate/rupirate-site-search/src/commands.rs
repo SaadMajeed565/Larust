@@ -9,7 +9,7 @@ pub async fn stats(
     console: &mut Console,
     search: Inject<SiteSearch>,
 ) -> laravel::Result<()> {
-    console.line(&format!("{} document(s) indexed.", search.len()));
+    console.line(format!("{} document(s) indexed.", search.len()));
     Ok(())
 }
 
@@ -34,7 +34,7 @@ pub async fn save(
     search
         .save_to_file(&path)
         .map_err(|e| laravel::Error::msg(e.to_string()))?;
-    console.success(&format!("Index saved to {path}"));
+    console.success(format!("Index saved to {path}"));
     Ok(())
 }
 
@@ -48,6 +48,6 @@ pub async fn load(
     search
         .load_from_file(&path)
         .map_err(|e| laravel::Error::msg(e.to_string()))?;
-    console.success(&format!("Index loaded from {path} ({} documents)", search.len()));
+    console.success(format!("Index loaded from {path} ({} documents)", search.len()));
     Ok(())
 }

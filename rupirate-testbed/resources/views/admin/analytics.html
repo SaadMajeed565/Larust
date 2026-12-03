@@ -7,7 +7,7 @@
 <table>
     <tr><th>Page</th><th>Title</th><th>Views</th></tr>
     {% for p in pages %}
-    <tr><td>{{ p.path }}</td><td>{{ p.title }}</td><td>{{ p.page_views }}</td></tr>
+    <tr><td>{{ p.path }}</td><td>{{ p.title }}</td><td>{{ p.views }}</td></tr>
     {% else %}
     <tr><td colspan="3" class="muted">No data.</td></tr>
     {% endfor %}

@@ -41,7 +41,7 @@ pub async fn generate(
 
     match image.save(&path) {
         Ok(written) => {
-            console.success(&format!("OG image written to {}", written.display()));
+            console.success(format!("OG image written to {}", written.display()));
             Ok(())
         }
         Err(e) => Err(laravel::Error::msg(e.to_string())),

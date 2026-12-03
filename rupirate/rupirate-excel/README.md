@@ -9,8 +9,16 @@ to your own types.
 
 ```toml
 [dependencies]
-rupirate-excel = { path = "../rupirate-excel" } # or the crates.io version
+rupirate-excel = { path = "../rupirate/rupirate-excel" }
 ```
+
+> **Not on crates.io yet.** These crates are not published, so install from a local
+> checkout of <https://github.com/SaadMajeed565/Larust> with the path dependency above
+> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
+> `rupirate/` checkout, uses exactly this form). A crates.io release comes only after
+> the planned brand rename — until then the crate names will change, so do not publish
+> anything that depends on them.
+
 
 Register the provider in `src/app.rs`:
 

@@ -147,7 +147,7 @@ impl SiteSearch {
 
     /// Index many documents.
     pub fn index_items(&self, documents: impl IntoIterator<Item = Document>) {
-        let mut index = self.index.write().unwrap();
+        let mut index = self.index.write().unwrap_or_else(|e| e.into_inner());
         for document in documents {
             self.remove_from(&mut index, &document.id);
             for term in tokenize(&document.title, self.min_term_length) {
@@ -177,7 +177,7 @@ impl SiteSearch {
 
     /// Remove a document from the index. Returns `true` when it existed.
     pub fn remove(&self, id: &str) -> bool {
-        let mut index = self.index.write().unwrap();
+        let mut index = self.index.write().unwrap_or_else(|e| e.into_inner());
         self.remove_from(&mut index, id)
     }
 
@@ -198,13 +198,13 @@ impl SiteSearch {
 
     /// Remove every document.
     pub fn clear(&self) {
-        let mut index = self.index.write().unwrap();
+        let mut index = self.index.write().unwrap_or_else(|e| e.into_inner());
         *index = IndexData::default();
     }
 
     /// Number of indexed documents.
     pub fn len(&self) -> usize {
-        self.index.read().unwrap().documents.len()
+        self.index.read().unwrap_or_else(|e| e.into_inner()).documents.len()
     }
 
     /// `true` when the index holds no documents.
@@ -224,7 +224,7 @@ impl SiteSearch {
         if terms.is_empty() {
             return Vec::new();
         }
-        let index = self.index.read().unwrap();
+        let index = self.index.read().unwrap_or_else(|e| e.into_inner());
         let mut scores: HashMap<String, u32> = HashMap::new();
         let mut matched_terms: HashMap<String, usize> = HashMap::new();
         for term in &terms {
@@ -270,10 +270,10 @@ impl SiteSearch {
 
     /// Save the index (documents only) as JSON.
     pub fn save_to_file(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
-        let index = self.index.read().unwrap();
+        let index = self.index.read().unwrap_or_else(|e| e.into_inner());
         let docs: Vec<&Document> = index.documents.values().collect();
         let json = serde_json::to_string_pretty(&docs)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            .map_err(std::io::Error::other)?;
         if let Some(parent) = path.as_ref().parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)?;
@@ -287,7 +287,7 @@ impl SiteSearch {
     pub fn load_from_file(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
         let json = std::fs::read_to_string(path)?;
         let docs: Vec<Document> = serde_json::from_str(&json)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            .map_err(std::io::Error::other)?;
         self.clear();
         self.index_items(docs);
         Ok(())

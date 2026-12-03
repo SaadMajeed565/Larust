@@ -70,18 +70,18 @@ impl Redirector {
 
     /// Add a rule at runtime (checked after the rules already present).
     pub fn register(&self, rule: RedirectRule) {
-        self.rules.write().expect("redirector lock").push(rule);
+        self.rules.write().unwrap_or_else(|e| e.into_inner()).push(rule);
     }
 
     /// All registered rules, in order.
     pub fn rules(&self) -> Vec<RedirectRule> {
-        self.rules.read().expect("redirector lock").clone()
+        self.rules.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Resolve a request path to a redirect, or `None` when no rule
     /// matches.
     pub fn resolve(&self, path: &str) -> Option<Redirect> {
-        let rules = self.rules.read().expect("redirector lock");
+        let rules = self.rules.read().unwrap_or_else(|e| e.into_inner());
         rules.iter().find_map(|rule| {
             rule.matches(path).map(|to| Redirect { to, status: rule.status })
         })
@@ -130,5 +130,31 @@ mod tests {
         assert_eq!(redirector.resolve("/a"), Some(Redirect { to: "/b".into(), status: 302 }));
         let empty = Redirector::from_json("not json");
         assert_eq!(empty.resolve("/a"), None);
+    }
+
+    #[test]
+    fn poisoned_lock_recovers_instead_of_panicking() {
+        // SECURITY (Phase 3): a poisoned RwLock must not wedge the
+        // service forever. A panic while holding the write guard
+        // poisons the lock; later requests must recover the guard and
+        // keep serving instead of panicking on every call.
+        let redirector = Redirector::new(vec![RedirectRule::new("/old", "/new")]);
+        std::thread::scope(|scope| {
+            let handle = scope.spawn(|| {
+                // Panic while holding the write guard; the panic is
+                // caught here, but the lock stays poisoned.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _guard = redirector.rules.write().unwrap_or_else(|e| e.into_inner());
+                    panic!("poison the redirector lock");
+                }));
+            });
+            handle.join().unwrap();
+        });
+        assert!(redirector.rules.is_poisoned());
+        assert_eq!(
+            redirector.resolve("/old"),
+            Some(Redirect { to: "/new".into(), status: 301 })
+        );
+        assert_eq!(redirector.resolve("/missing"), None);
     }
 }

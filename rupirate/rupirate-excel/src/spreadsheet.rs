@@ -295,7 +295,7 @@ impl Sheet {
 }
 
 /// A whole spreadsheet: one or more named sheets.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Spreadsheet {
     /// The sheets, in file order.
     pub sheets: Vec<Sheet>,
@@ -445,7 +445,7 @@ impl Spreadsheet {
                 other => other.to_string_value(),
             }))?;
         }
-        Ok(writer.into_inner().map_err(|error| ExcelError::Io(error.into_error()))?)
+        writer.into_inner().map_err(|error| ExcelError::Io(error.into_error()))
     }
 
     /// Write one sheet as a CSV string (the first sheet when `sheet` is

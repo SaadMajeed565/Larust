@@ -3,6 +3,7 @@ name = "rupirate-passport"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "A full OAuth2 server for Laravel Rust: authorization codes (+PKCE), client credentials, refresh tokens, personal access tokens, scopes, revocation and introspection (laravel/passport for Rust)."
 keywords = ["laravel", "laravel-rust", "oauth2", "passport", "auth"]
 

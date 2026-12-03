@@ -37,7 +37,7 @@ fn redact_database_url(url: &str) -> String {
     let rest = &url[scheme_end + 3..];
     // Authority ends at the first '/', '?' or '#'.
     let authority_end = rest
-        .find(|c| c == '/' || c == '?' || c == '#')
+        .find(['/', '?', '#'])
         .unwrap_or(rest.len());
     let authority = &rest[..authority_end];
     let Some(at) = authority.rfind('@') else {
@@ -53,6 +53,64 @@ fn redact_database_url(url: &str) -> String {
     out.push_str(":***");
     out.push_str(&url[scheme_end + 3 + at..]);
     out
+}
+
+/// Validate a `--database` URL before `tenants:create` stores it (L9).
+///
+/// A SQLite URL without `?mode=rwc` used to be stored happily and only
+/// fail later with SQLite error 14 at first use, so the check is strict
+/// for SQLite: a non-empty file path plus `mode=rwc` in the query. Other
+/// drivers need a scheme and something after `://`. A bare name (a
+/// configured template name, per the `--database` help) is rejected here —
+/// template names are resolved elsewhere, and storing one as a URL would
+/// fail the same way at first use.
+pub fn validate_database_url(url: &str) -> Result<(), String> {
+    // The in-memory database is a valid tenant database.
+    if url == "sqlite::memory:" || url == "sqlite:memory:" {
+        return Ok(());
+    }
+    let Some(scheme_end) = url.find("://") else {
+        return Err(format!(
+            "invalid database URL `{url}`: expected a URL such as \
+             sqlite:///data/acme.db?mode=rwc"
+        ));
+    };
+    let scheme = &url[..scheme_end];
+    if scheme.is_empty()
+        || !scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
+    {
+        return Err(format!("invalid database URL `{url}`: bad scheme"));
+    }
+    let rest = &url[scheme_end + 3..];
+    if rest.is_empty() {
+        return Err(format!("invalid database URL `{url}`: nothing after `://`"));
+    }
+    if scheme == "sqlite" {
+        let path = rest.split(['?', '#']).next().unwrap_or("");
+        if path.is_empty() {
+            return Err(format!(
+                "invalid SQLite database URL `{url}`: no file path"
+            ));
+        }
+        // An in-memory database needs no file and no mode.
+        if path == ":memory:" {
+            return Ok(());
+        }
+        let query = rest.split('?').nth(1).unwrap_or("");
+        let has_rwc = query
+            .split('&')
+            .any(|pair| pair.split('=').next() == Some("mode") && pair.contains("rwc"));
+        if !has_rwc {
+            return Err(format!(
+                "invalid SQLite database URL `{url}`: SQLite tenant files \
+                 need `?mode=rwc` (e.g. sqlite:///data/acme.db?mode=rwc), \
+                 otherwise the first use fails with SQLite error 14"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Create a tenant record on the central database.
@@ -75,6 +133,9 @@ pub struct CreateTenant {
 #[laravel::console::command]
 impl CreateTenant {
     async fn handle(self, console: &mut Console, tenancy: Inject<Tenancy>) -> laravel::Result<()> {
+        if let Err(error) = validate_database_url(&self.database) {
+            return Err(laravel::Error::msg(error));
+        }
         let tenant = tenancy
             .create(&self.id, &self.domain, &self.database)
             .await?;
@@ -218,7 +279,7 @@ fn exe_name() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::redact_database_url;
+    use super::{redact_database_url, validate_database_url};
 
     #[test]
     fn list_redacts_passwords_in_database_urls() {
@@ -240,5 +301,41 @@ mod tests {
             redact_database_url("postgres://bob@db.internal:5432/app"),
             "postgres://bob@db.internal:5432/app"
         );
+    }
+
+    /// L9 (QA-REPORT): `tenants:create` stored an unusable SQLite URL
+    /// (`sqlite:///tmp/acme-test.db`, no `?mode=rwc`) that only failed
+    /// later with SQLite error 14 at first use. The command must validate
+    /// the URL up front.
+    #[test]
+    fn create_validates_database_urls() {
+        // The exact QA case: a bare SQLite path is rejected and the error
+        // tells the user what to add.
+        let err = validate_database_url("sqlite:///tmp/acme-test.db").unwrap_err();
+        assert!(err.contains("mode=rwc"), "unexpected error: {err}");
+
+        // With the required query it is accepted.
+        assert!(validate_database_url("sqlite:///tmp/acme-test.db?mode=rwc").is_ok());
+        assert!(validate_database_url("sqlite://data/acme.db?mode=rwc").is_ok());
+
+        // The in-memory database is valid too.
+        assert!(validate_database_url("sqlite::memory:").is_ok());
+        assert!(validate_database_url("sqlite://:memory:").is_ok());
+
+        // SQLite with no file path is rejected.
+        assert!(validate_database_url("sqlite://?mode=rwc").is_err());
+        assert!(validate_database_url("sqlite:").is_err());
+
+        // Not a URL at all.
+        assert!(validate_database_url("not-a-url").is_err());
+        assert!(validate_database_url("").is_err());
+
+        // Other drivers: a well-formed URL is accepted.
+        assert!(
+            validate_database_url("postgres://user:pass@localhost:5432/testbed").is_ok()
+        );
+        assert!(validate_database_url("mysql://root@127.0.0.1:3306/app").is_ok());
+        // ...but a bare host with nothing after the scheme is not.
+        assert!(validate_database_url("postgres://").is_err());
     }
 }

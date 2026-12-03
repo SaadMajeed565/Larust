@@ -25,9 +25,9 @@ pub async fn forget(
     // The key format is prefix:method:url; forget by rebuilding the GET key.
     let key = cache.key_for_url("GET", &url);
     if cache.forget(&key).await? {
-        console.success(&format!("Forgot cached response for {url}"));
+        console.success(format!("Forgot cached response for {url}"));
     } else {
-        console.line(&format!("No cached response for {url}"));
+        console.line(format!("No cached response for {url}"));
     }
     Ok(())
 }

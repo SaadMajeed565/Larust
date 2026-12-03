@@ -3,6 +3,7 @@ name = "rupirate-package-tools"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Fluent package scaffolding for Laravel Rust: a configurePackage-style builder that generates a new rupirate package crate, Spatie laravel-package-tools style."
 keywords = ["laravel", "laravel-rust", "scaffolding", "package-tools"]
 

@@ -3,6 +3,7 @@ name = "rupirate-browsershot"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Headless-Chrome screenshots and PDFs via the Chrome CLI."
 
 [lib]

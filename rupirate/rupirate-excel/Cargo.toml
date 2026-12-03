@@ -3,6 +3,7 @@ name = "rupirate-excel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Spreadsheet import/export for Laravel Rust: CSV + XLSX read/write, chunked imports, row mapping (maatwebsite/excel for Rust)."
 keywords = ["laravel", "laravel-rust", "excel", "spreadsheet", "csv"]
 
@@ -12,9 +13,9 @@ path = "src/lib.rs"
 
 [dependencies]
 laravel-rust = { version = "0.1", default-features = false }
-calamine = "0.30"
+calamine = "0.38"
 csv = "1"
-rust_xlsxwriter = "0.90"
+rust_xlsxwriter = "0.105"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

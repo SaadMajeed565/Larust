@@ -139,7 +139,7 @@ impl Settings {
     pub async fn get_raw(&self, key: &str) -> laravel::Result<Option<Value>> {
         validate_key(key)?;
         if self.cache_enabled {
-            let guard = self.cache.read().expect("settings lock poisoned");
+            let guard = self.cache.read().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = guard.as_ref() {
                 return Ok(cached.get(key).cloned());
             }
@@ -165,7 +165,7 @@ impl Settings {
             .map_err(|error| laravel::Error::msg(format!("setting `{key}` can't be stored as JSON: {error}")))?;
         self.store.set(key, &value).await?;
         if self.cache_enabled {
-            let mut cache = self.cache.write().expect("settings lock poisoned");
+            let mut cache = self.cache.write().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = cache.as_mut() {
                 cached.insert(key.to_owned(), value);
             }
@@ -189,7 +189,7 @@ impl Settings {
         validate_key(key)?;
         let removed = self.store.forget(key).await?;
         if self.cache_enabled {
-            let mut cache = self.cache.write().expect("settings lock poisoned");
+            let mut cache = self.cache.write().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = cache.as_mut() {
                 cached.remove(key);
             }
@@ -223,13 +223,13 @@ impl Settings {
     pub async fn all(&self) -> laravel::Result<HashMap<String, Value>> {
         if self.cache_enabled {
             {
-                let guard = self.cache.read().expect("settings lock poisoned");
+                let guard = self.cache.read().unwrap_or_else(|e| e.into_inner());
                 if let Some(cached) = guard.as_ref() {
                     return Ok(cached.clone());
                 }
             }
             let loaded = self.store.all().await?;
-            let mut guard = self.cache.write().expect("settings lock poisoned");
+            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
             // Another task may have filled the cache while we loaded; keep
             // the newer copy rather than overwriting it with a stale one.
             if guard.is_none() {
@@ -252,7 +252,7 @@ impl Settings {
 
     /// Drop the in-memory cache, so the next read loads the table again.
     pub fn clear_cache(&self) {
-        *self.cache.write().expect("settings lock poisoned") = None;
+        *self.cache.write().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 

@@ -3,6 +3,7 @@ name = "rupirate-activitylog"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Audit log of model changes with diffs, for Laravel Rust. A port of spatie/laravel-activitylog."
 keywords = ["laravel", "laravel-rust"]
 

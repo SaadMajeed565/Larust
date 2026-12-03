@@ -76,6 +76,6 @@ where
         // `find` is a generated inherent method on each model, so generic
         // code goes through the query builder — the same `__query` the
         // framework's own `model::Users` provider uses.
-        Ok(laravel::model::__query::<U>().find(id).await?)
+        laravel::model::__query::<U>().find(id).await
     }
 }

@@ -37,7 +37,7 @@ pub async fn make_pdf(
 
     let unsupported = pdf.unsupported_options();
     if !unsupported.is_empty() {
-        console.warn(&format!(
+        console.warn(format!(
             "Note: the Chrome CLI cannot apply: {}. Rendering with Chrome defaults for those.",
             unsupported.join(", ")
         ));
@@ -46,7 +46,7 @@ pub async fn make_pdf(
     let path = output.unwrap_or_else(|| "output.pdf".to_string());
     match pdf.save(&path).await {
         Ok(written) => {
-            console.success(&format!("PDF written to {}", written.display()));
+            console.success(format!("PDF written to {}", written.display()));
             Ok(())
         }
         Err(e) => Err(laravel::Error::msg(e.to_string())),

@@ -3,7 +3,7 @@
 //! Spatie `spatie/laravel-sitemap` style: build a sitemap by hand, or
 //! crawl the site and generate one.
 //!
-//! ```ignore
+//! ```rust
 //! use rupirate_sitemap::{Changefreq, Sitemap, Url};
 //!
 //! let sitemap = Sitemap::new("https://example.com")

@@ -122,14 +122,10 @@ impl OpeningHours {
         }
         // Yesterday's overnight ranges spilling past midnight.
         let yesterday = at.date() - Duration::days(1);
-        if self
+        self
             .ranges_for(yesterday.weekday())
             .iter()
             .any(|r| r.covers_after_midnight(time))
-        {
-            return true;
-        }
-        false
     }
 
     /// The next instant at which the business opens, at or after `from`.
@@ -261,6 +257,7 @@ impl OpeningHoursBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
     use chrono::NaiveDate;
 
     fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> NaiveDateTime {
@@ -376,4 +373,13 @@ mod tests {
             Err(OpeningHoursError::InvalidTime(_))
         ));
     }
+
+    proptest! {
+        #[test]
+        fn fuzz_time_range_parse_never_panics(s in ".*") {
+            // Any string must parse or fail cleanly — never panic.
+            let _ = TimeRange::parse(&s);
+        }
+    }
+
 }

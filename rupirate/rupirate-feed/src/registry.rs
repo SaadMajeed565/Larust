@@ -21,14 +21,14 @@ impl FeedRegistry {
     }
 
     pub fn register(&self, name: impl Into<String>, builder: impl Fn() -> Feed + Send + Sync + 'static) {
-        self.builders.write().unwrap().insert(name.into(), Box::new(builder));
+        self.builders.write().unwrap_or_else(|e| e.into_inner()).insert(name.into(), Box::new(builder));
     }
 
     pub fn build(&self, name: &str) -> Option<Feed> {
-        self.builders.read().unwrap().get(name).map(|b| b())
+        self.builders.read().unwrap_or_else(|e| e.into_inner()).get(name).map(|b| b())
     }
 
     pub fn names(&self) -> Vec<String> {
-        self.builders.read().unwrap().keys().cloned().collect()
+        self.builders.read().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
     }
 }

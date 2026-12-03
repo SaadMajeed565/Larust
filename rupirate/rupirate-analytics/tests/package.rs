@@ -1,5 +1,4 @@
 use laravel::Application;
-use laravel::testing::MakesHttpRequests;
 use laravel::http::client;
 use rupirate_analytics::{Analytics, AnalyticsPeriod, AnalyticsServiceProvider};
 use serde_json::json;
@@ -65,7 +64,7 @@ async fn fetch_pages_and_referrers_via_fake(app: Application) {
 }
 
 #[laravel::test(app = create)]
-async fn unconfigured_analytics_errors(app: Application) {
+async fn unconfigured_analytics_errors(_app: Application) {
     let analytics = Analytics::new("", "", "https://analyticsdata.googleapis.com/v1beta");
     let err = analytics
         .fetch_visitors_and_page_views(&AnalyticsPeriod::week())

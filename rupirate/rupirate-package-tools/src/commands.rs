@@ -60,14 +60,14 @@ pub async fn make_package(
         .scaffold(&dir)
         .map_err(|e| laravel::Error::msg(e.to_string()))?;
 
-    console.success(&format!(
+    console.success(format!(
         "Package {} scaffolded in {} ({} files)",
         package.name(),
         dir.display(),
         files.len()
     ));
     for file in files {
-        console.line(&format!("  {}", file.display()));
+        console.line(format!("  {}", file.display()));
     }
     Ok(())
 }

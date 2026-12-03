@@ -306,9 +306,7 @@ impl Package {
 
     fn provider_rs(&self) -> String {
         let config_hook = if self.config_file {
-            format!(
-                "    fn config(&self, config: &mut Config, env: &Env) {{\n        config.discover(env!(\"CARGO_CRATE_NAME\"), env);\n    }}\n\n"
-            )
+            "    fn config(&self, config: &mut Config, env: &Env) {\n        config.discover(env!(\"CARGO_CRATE_NAME\"), env);\n    }\n\n".to_string()
         } else {
             String::new()
         };

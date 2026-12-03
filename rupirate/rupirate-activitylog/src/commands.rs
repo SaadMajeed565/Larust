@@ -7,7 +7,7 @@ use crate::logger::ActivityLogger;
 #[laravel::console::command("activitylog:clean")]
 pub async fn clean(console: &mut Console, logger: Inject<ActivityLogger>) -> laravel::Result<()> {
     let deleted = logger.clean().await?;
-    console.line(&format!(
+    console.line(format!(
         "Deleted {deleted} activity entries older than {} days.",
         logger.retention_days()
     ));

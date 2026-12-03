@@ -35,7 +35,7 @@ impl ServiceProvider for ResponseCacheServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             Ok(ResponseCache::new(
-                &app.config().section::<ResponseCacheConfig>(),
+                app.config().section::<ResponseCacheConfig>(),
             ))
         });
 

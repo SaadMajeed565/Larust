@@ -24,7 +24,7 @@ impl ServiceProvider for TranslatableServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             Ok(TranslatableService::new(
-                &app.config().section::<TranslatableConfig>(),
+                app.config().section::<TranslatableConfig>(),
             ))
         });
 

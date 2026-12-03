@@ -27,7 +27,7 @@ impl ServiceProvider for SuspiciousLoginServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             Ok(SuspiciousLogin::new(
-                &app.config().section::<SuspiciousLoginConfig>(),
+                app.config().section::<SuspiciousLoginConfig>(),
             ))
         });
 

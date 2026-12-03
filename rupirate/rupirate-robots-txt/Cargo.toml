@@ -3,6 +3,7 @@ name = "rupirate-robots-txt"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "Parse and generate robots.txt files."
 
 [lib]
@@ -10,3 +11,6 @@ name = "rupirate_robots_txt"
 
 [dependencies]
 thiserror = "2"
+
+[dev-dependencies]
+proptest = "1"

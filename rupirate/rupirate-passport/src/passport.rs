@@ -47,7 +47,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 /// duplicates, in first-seen order.
 pub fn split_scopes(scopes: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for scope in scopes.split(|c| c == ' ' || c == ',') {
+    for scope in scopes.split([' ', ',']) {
         let scope = scope.trim();
         if !scope.is_empty() && !out.iter().any(|held| held == scope) {
             out.push(scope.to_owned());
@@ -272,10 +272,10 @@ impl Passport {
     }
 
     async fn find_client_row(&self, id: i64) -> laravel::Result<Option<ClientRow>> {
-        Ok(db::table("oauth_clients")
+        db::table("oauth_clients")
             .filter(db::col("id").eq(id))
             .first::<ClientRow>()
-            .await?)
+            .await
     }
 
     /// Check a client's credentials: the client must exist, not be

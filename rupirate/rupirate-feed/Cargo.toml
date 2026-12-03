@@ -3,6 +3,7 @@ name = "rupirate-feed"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/SaadMajeed565/Larust"
 description = "RSS, Atom and JSON feeds for Laravel Rust. A port of spatie/laravel-feed."
 keywords = ["laravel", "laravel-rust"]
 

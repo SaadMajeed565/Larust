@@ -24,7 +24,7 @@ impl ServiceProvider for PackageToolsServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             Ok(PackageTools::new(
-                &app.config().section::<PackageToolsConfig>(),
+                app.config().section::<PackageToolsConfig>(),
             ))
         });
 

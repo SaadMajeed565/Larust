@@ -254,6 +254,9 @@ impl Pdf {
             format!("--print-to-pdf={}", output.display()),
             "--no-pdf-header-footer".to_string(),
             format!("--virtual-time-budget={}", self.virtual_time_budget_ms),
+            // `--` ends flag parsing: a URL starting with `--` is then
+            // treated as a positional argument, never as a Chrome flag.
+            "--".to_string(),
             source_url.to_string(),
         ]
     }
@@ -408,5 +411,17 @@ mod tests {
         let pdf = Pdf::from_html("<h1>Hi</h1>").paper_size("A6");
         let err = pdf.bytes().await.unwrap_err();
         assert!(matches!(err, PdfError::InvalidPaperSize(_)));
+    }
+
+    #[test]
+    fn leading_dash_url_is_separated_from_chrome_flags() {
+        // L7 (QA): a URL starting with `--` would otherwise be parsed
+        // by Chrome as a flag. A `--` separator must come immediately
+        // before the source URL.
+        let pdf = Pdf::from_url("--evil-flag");
+        let args = pdf.command_args(Path::new("/tmp/out.pdf"), "--evil-flag");
+        let url_pos = args.iter().position(|a| a == "--evil-flag").unwrap();
+        assert_eq!(args[url_pos - 1], "--", "args: {args:?}");
+        assert_eq!(args.last().unwrap(), "--evil-flag");
     }
 }

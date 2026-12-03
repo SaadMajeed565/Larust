@@ -1,6 +1,8 @@
 //! The types a Passport server stores and hands out: OAuth clients,
 //! access tokens, and token responses.
 
+use std::fmt;
+
 use laravel::db;
 use serde::Serialize;
 
@@ -93,7 +95,11 @@ pub struct TokenPair {
 }
 
 /// A row of the `oauth_clients` table.
-#[derive(Debug, db::FromRow)]
+///
+/// `Debug` is hand-written: the row holds the client secret, which
+/// must never appear in logs or panic output (same redaction pattern
+/// as the other secret-bearing types in this workspace).
+#[derive(db::FromRow)]
 pub(crate) struct ClientRow {
     pub id: i64,
     pub user_id: Option<i64>,
@@ -102,6 +108,20 @@ pub(crate) struct ClientRow {
     pub redirect_uris: String,
     pub personal_access_client: bool,
     pub revoked: bool,
+}
+
+impl fmt::Debug for ClientRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClientRow")
+            .field("id", &self.id)
+            .field("user_id", &self.user_id)
+            .field("name", &self.name)
+            .field("secret", &self.secret.as_ref().map(|_| "[redacted]"))
+            .field("redirect_uris", &self.redirect_uris)
+            .field("personal_access_client", &self.personal_access_client)
+            .field("revoked", &self.revoked)
+            .finish()
+    }
 }
 
 impl From<ClientRow> for Client {
@@ -169,4 +189,31 @@ pub(crate) struct AuthCodeRow {
     pub code_challenge_method: Option<String>,
     pub expires_at: i64,
     pub revoked: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_row_debug_redacts_the_secret() {
+        // L5 (QA): ClientRow holds the client secret; its Debug output
+        // must never leak it (same hand-written redaction as the other
+        // five secret-bearing types fixed in QA Phase 4).
+        let row = ClientRow {
+            id: 1,
+            user_id: Some(2),
+            name: "test-client".to_string(),
+            secret: Some("SECRET_CLIENT_VALUE_123".to_string()),
+            redirect_uris: "[\"https://example.com/callback\"]".to_string(),
+            personal_access_client: false,
+            revoked: false,
+        };
+        let debug = format!("{row:?}");
+        assert!(
+            !debug.contains("SECRET_CLIENT_VALUE_123"),
+            "Debug output leaked the client secret: {debug}"
+        );
+        assert!(debug.contains("test-client"));
+    }
 }

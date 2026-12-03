@@ -54,7 +54,7 @@ impl Scramble {
     pub fn operation(&self, handler: &str, operation: Operation) {
         self.operations
             .write()
-            .expect("the scramble operation registry is not poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .insert(handler.to_owned(), operation);
     }
 
@@ -62,7 +62,7 @@ impl Scramble {
     pub fn operations(&self) -> HashMap<String, Operation> {
         self.operations
             .read()
-            .expect("the scramble operation registry is not poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
 

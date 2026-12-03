@@ -30,7 +30,7 @@ impl Mailable for OrderMail {
 }
 
 #[laravel::test(app = create)]
-async fn send_goes_to_mailcoach_api(app: Application) {
+async fn send_goes_to_mailcoach_api(_app: Application) {
     let http = client::fake().with(
         "my-app.mailcoach.app/*",
         client::response().json(serde_json::json!({ "uuid": "send-uuid-123" })),
@@ -56,7 +56,7 @@ async fn send_goes_to_mailcoach_api(app: Application) {
 }
 
 #[laravel::test(app = create)]
-async fn failed_connection_surfaces_as_error(app: Application) {
+async fn failed_connection_surfaces_as_error(_app: Application) {
     let _http = client::fake().with("my-app.mailcoach.app/*", client::failed_connection());
 
     let err = mail::mailer("mailcoach")

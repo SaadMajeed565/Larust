@@ -20,7 +20,7 @@ pub async fn generate(
         let report = crate::crawler::crawl(&sitemap, max)
             .await
             .map_err(|e| laravel::Error::msg(e.to_string()))?;
-        console.line(&format!(
+        console.line(format!(
             "Crawled {} page(s), found {} URL(s).",
             report.visited, report.found
         ));
@@ -28,7 +28,7 @@ pub async fn generate(
     let path = sitemap
         .save(output.as_deref())
         .map_err(|e| laravel::Error::msg(e.to_string()))?;
-    console.success(&format!(
+    console.success(format!(
         "Sitemap written to {} ({} URL(s))",
         path.display(),
         sitemap.len()

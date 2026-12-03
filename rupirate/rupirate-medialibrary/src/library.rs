@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use laravel::db;
 
 use crate::config::MediaLibraryConfig;
-use crate::media::{default_conversions, generate_conversion, is_image_mime, Conversion, Media};
+use crate::media::{
+    default_conversions, generate_conversion, is_image_mime, sanitize_file_name, Conversion,
+    Media,
+};
 
 /// Attach files to any model and generate image conversions for them.
 ///
@@ -53,6 +56,10 @@ impl MediaLibrary {
     /// Attach a file to a model. `name` is the display name without
     /// extension; `file_name` is the stored file name (with extension).
     /// Image files get the configured conversions generated.
+    /// The eight arguments are the media's identity; they mirror the
+    /// public `add_media` API, so the too-many-arguments lint is
+    /// allowed here by design.
+    #[allow(clippy::too_many_arguments)]
     pub async fn add_media(
         &self,
         model_type: &str,
@@ -63,6 +70,12 @@ impl MediaLibrary {
         bytes: &[u8],
         mime_type: Option<&str>,
     ) -> laravel::Result<Media> {
+        // SECURITY (Phase 3): the stored file name is joined onto the
+        // media directory — sanitize it to one segment first, so a
+        // caller-supplied `../` can never escape the media root. The
+        // sanitized name is what is stored in the database.
+        let file_name = sanitize_file_name(file_name);
+        let file_name = file_name.as_str();
         let size = bytes.len() as i64;
         let now = laravel::now().timestamp();
         let disk = &self.disk;
@@ -147,22 +160,27 @@ impl MediaLibrary {
 
     /// Public URL of a media file, or of one of its conversions.
     pub fn url(&self, media: &Media, conversion: Option<&str>) -> String {
+        let file_name = sanitize_file_name(&media.file_name);
         match conversion {
             Some(name) => format!(
                 "{}/{}/conversions/{}-{}",
-                self.url_prefix, media.id, name, media.file_name
+                self.url_prefix,
+                media.id,
+                sanitize_file_name(name),
+                file_name
             ),
-            None => format!("{}/{}/{}", self.url_prefix, media.id, media.file_name),
+            None => format!("{}/{}/{}", self.url_prefix, media.id, file_name),
         }
     }
 
     /// Read a stored file's bytes (original or conversion).
     pub fn read(&self, media: &Media, conversion: Option<&str>) -> std::io::Result<Vec<u8>> {
+        let file_name = sanitize_file_name(&media.file_name);
         let path = match conversion {
             Some(name) => self
                 .conversions_dir(media.id)
-                .join(format!("{name}-{}", media.file_name)),
-            None => self.media_dir(media.id).join(&media.file_name),
+                .join(format!("{}-{}", sanitize_file_name(name), file_name)),
+            None => self.media_dir(media.id).join(&file_name),
         };
         std::fs::read(path)
     }
@@ -199,9 +217,9 @@ impl MediaLibrary {
             let mut names: Vec<String> = Vec::new();
             for conversion in &self.conversions {
                 if let Ok(out) = generate_conversion(&bytes, conversion) {
-                    let path = self
-                        .conversions_dir(media.id)
-                        .join(conversion.file_name(&media.file_name));
+                    let path = self.conversions_dir(media.id).join(
+                        conversion.file_name(&sanitize_file_name(&media.file_name)),
+                    );
                     if std::fs::write(&path, out).is_ok() {
                         names.push(conversion.name.clone());
                         made += 1;
@@ -220,23 +238,6 @@ impl MediaLibrary {
     /// The directory media files are stored under (for tests / tooling).
     pub fn root(&self) -> &Path {
         &self.root
-    }
-}
-
-/// Reduce a caller-supplied file name to a single safe path segment:
-/// everything up to the last `/` or `\` is dropped, so `../`, absolute
-/// paths, and Windows-style traversals can never escape the media
-/// directory. Empty, `.`, and `..` results become `"file"`.
-pub fn sanitize_file_name(file_name: &str) -> String {
-    let base = file_name
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("")
-        .trim();
-    if base.is_empty() || base == "." || base == ".." {
-        "file".to_string()
-    } else {
-        base.to_string()
     }
 }
 

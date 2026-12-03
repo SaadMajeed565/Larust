@@ -144,6 +144,9 @@ impl Browsershot {
                 args.push(format!("--print-to-pdf={}", output.display()));
             }
         }
+        // `--` ends flag parsing: a URL starting with `--` is then
+        // treated as a positional argument, never as a Chrome flag.
+        args.push("--".to_string());
         args.push(self.url.clone());
         args
     }
@@ -164,6 +167,9 @@ impl Browsershot {
             "--headless".to_string(),
             "--disable-gpu".to_string(),
             "--dump-dom".to_string(),
+            // `--` ends flag parsing: a URL starting with `--` is then
+            // treated as a positional argument, never as a Chrome flag.
+            "--".to_string(),
             self.url.clone(),
         ];
         let output = self.execute(args)?;
@@ -273,5 +279,17 @@ mod tests {
             .screenshot("/tmp/never.png")
             .unwrap_err();
         assert!(matches!(err, BrowsershotError::BinaryNotFound(_)));
+    }
+
+    #[test]
+    fn leading_dash_url_is_separated_from_chrome_flags() {
+        // L7 (QA): a URL starting with `--` would otherwise be parsed
+        // by Chrome as a flag. A `--` separator must come immediately
+        // before the URL in every arg list that carries it.
+        let args = Browsershot::url("--evil-flag")
+            .command_args(OutputKind::Screenshot, Path::new("/tmp/out.png"));
+        let url_pos = args.iter().position(|a| a == "--evil-flag").unwrap();
+        assert_eq!(args[url_pos - 1], "--", "args: {args:?}");
+        assert_eq!(args.last().unwrap(), "--evil-flag");
     }
 }
