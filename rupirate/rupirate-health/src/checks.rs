@@ -5,6 +5,10 @@ use std::pin::Pin;
 
 use laravel::db;
 use laravel::http::client;
+use laravel::time::ToSpan;
+
+/// Bound HTTP health probes so a hung upstream cannot stall `/health`.
+const HTTP_CHECK_TIMEOUT_SECS: i64 = 5;
 
 /// The outcome of one check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -195,7 +199,11 @@ impl Check for HttpCheck {
     fn run(&self) -> Pin<Box<dyn Future<Output = CheckResult> + Send + '_>> {
         let url = self.url.clone();
         Box::pin(async move {
-            match client::get(url.clone()).send().await {
+            match client::get(url.clone())
+                .timeout(HTTP_CHECK_TIMEOUT_SECS.seconds())
+                .send()
+                .await
+            {
                 Ok(response) if response.successful() => {
                     CheckResult::ok("http", format!("{} answered {}.", url, response.status()))
                         .with_details(serde_json::json!({ "status": response.status().as_u16() }))

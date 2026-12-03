@@ -15,4 +15,8 @@ pub struct ResponseCacheConfig {
     /// Add an `X-Cache: HIT|MISS` header to responses.
     #[env("RESPONSE_CACHE_HEADER", default = true)]
     pub add_cache_header: bool,
+    /// Maximum response body size (bytes) the middleware will buffer and
+    /// cache. Oversized responses fail closed instead of unbounded RAM use.
+    #[env("RESPONSE_CACHE_MAX_BODY_BYTES", default = 16_777_216)]
+    pub max_body_bytes: usize,
 }

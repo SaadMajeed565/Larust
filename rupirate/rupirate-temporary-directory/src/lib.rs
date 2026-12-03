@@ -33,6 +33,9 @@ pub enum TemporaryDirectoryError {
         #[source]
         source: std::io::Error,
     },
+    /// A caller-supplied name fragment would escape the parent directory.
+    #[error("temporary directory prefix must be a single path segment without separators: {0:?}")]
+    InvalidPrefix(String),
 }
 
 /// A temporary directory that cleans itself up on drop.
@@ -73,7 +76,11 @@ impl TemporaryDirectory {
 
     /// Create a new uniquely named directory inside the system temp dir,
     /// with `prefix` in its name (useful when grepping a temp listing).
+    ///
+    /// `prefix` must be a single path segment (no `/`, `\`, `..`, or NULs)
+    /// so a hostile value cannot escape the temp parent.
     pub fn with_prefix(prefix: &str) -> Result<Self, TemporaryDirectoryError> {
+        validate_name_fragment(prefix)?;
         let parent = std::env::temp_dir();
         let mut counter = 0u32;
         loop {
@@ -155,6 +162,21 @@ fn unique_suffix() -> String {
     format!("{nanos:x}-{n:x}")
 }
 
+/// Reject name fragments that would let `Path::join` climb out of the
+/// chosen parent (e.g. `../etc` or `foo/bar`). Backslashes are rejected
+/// on every OS so a Windows-style path cannot sneak through on Unix.
+fn validate_name_fragment(fragment: &str) -> Result<(), TemporaryDirectoryError> {
+    use std::path::{Component, Path};
+    if fragment.is_empty() || fragment.contains('\0') || fragment.contains('\\') {
+        return Err(TemporaryDirectoryError::InvalidPrefix(fragment.to_string()));
+    }
+    let mut components = Path::new(fragment).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) => Ok(()),
+        _ => Err(TemporaryDirectoryError::InvalidPrefix(fragment.to_string())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,5 +229,16 @@ mod tests {
         let parent = TemporaryDirectory::new().unwrap();
         let child = TemporaryDirectory::in_dir(parent.path()).unwrap();
         assert!(child.path().starts_with(parent.path()));
+    }
+
+    #[test]
+    fn with_prefix_rejects_path_separators() {
+        for prefix in ["../escape", "foo/bar", "foo\\bar", "..", ""] {
+            let err = TemporaryDirectory::with_prefix(prefix).unwrap_err();
+            assert!(
+                matches!(err, TemporaryDirectoryError::InvalidPrefix(_)),
+                "prefix {prefix:?} should be rejected, got {err:?}"
+            );
+        }
     }
 }

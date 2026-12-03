@@ -25,5 +25,5 @@ pub async fn show_feed(
     };
     let format = FeedFormat::from_name(query.format.as_deref().unwrap_or("rss"));
     let (body, media_type) = feed.render(format);
-    Ok(Response::new(body).with_header("content-type", media_type))
+    Ok(Response::new(body).with_header("content-type", format!("{media_type}; charset=utf-8")))
 }

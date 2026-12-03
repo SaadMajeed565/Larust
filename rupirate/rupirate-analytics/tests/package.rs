@@ -79,3 +79,17 @@ async fn unconfigured_analytics_errors(_app: Application) {
         .unwrap_err();
     assert!(err.to_string().contains("not configured"));
 }
+
+#[laravel::test(app = create)]
+async fn non_numeric_property_id_is_rejected(_app: Application) {
+    let analytics = Analytics::new(
+        "../evil",
+        "token",
+        "https://analyticsdata.googleapis.com/v1beta",
+    );
+    let err = analytics
+        .fetch_visitors_and_page_views(&AnalyticsPeriod::week())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("must be numeric"));
+}

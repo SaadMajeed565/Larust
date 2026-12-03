@@ -343,6 +343,9 @@ impl Pdf {
             Ok(Err(e)) => Err(PdfError::Io(e)),
             Err(_) => {
                 let _ = child.kill().await;
+                // Reap the child so a timed-out Chrome does not linger as
+                // a zombie until the next wait somewhere else.
+                let _ = child.wait().await;
                 Err(PdfError::Timeout(self.timeout_secs))
             }
         }

@@ -77,19 +77,36 @@ impl Backup {
     pub fn run(&self) -> laravel::Result<BackupResult> {
         std::fs::create_dir_all(&self.destination)?;
         let path = self.destination.join(Self::backup_filename(Utc::now()));
-        let file = File::create(&path)?;
+        match self.write_archive(&path) {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                // Never leave a half-written archive that looks like a
+                // successful backup on the next `list()` / restore.
+                let _ = std::fs::remove_file(&path);
+                Err(error)
+            }
+        }
+    }
+
+    fn write_archive(&self, path: &Path) -> laravel::Result<BackupResult> {
+        let file = File::create(path)?;
         // SECURITY (Phase 3): the archive contains the database — never
         // leave it group/world-readable under a permissive umask.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         }
         let mut zip = ZipWriter::new(file);
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         let mut count = 0usize;
 
         for source in &self.sources {
+            // Symlinks are skipped so a planted link cannot pull
+            // `/etc/shadow` (or the live DB) into the archive.
+            if source.is_symlink() {
+                continue;
+            }
             if source.is_file() {
                 let name = source.file_name().map(|n| n.to_string_lossy().into_owned());
                 if let Some(name) = name {
@@ -103,7 +120,7 @@ impl Backup {
 
         if self.include_database {
             if let Some(db_path) = sqlite_path(&self.database_url) {
-                if db_path.is_file() {
+                if db_path.is_file() && !db_path.is_symlink() {
                     if self.exclude_tables.is_empty() {
                         add_file(&mut zip, &db_path, "database.sqlite", options)?;
                     } else {
@@ -122,9 +139,9 @@ impl Backup {
         }
 
         zip.finish()?;
-        let size = std::fs::metadata(&path)?.len();
+        let size = std::fs::metadata(path)?.len();
         Ok(BackupResult {
-            path,
+            path: path.to_path_buf(),
             size_bytes: size,
             files: count,
         })
@@ -288,12 +305,17 @@ fn add_dir<W: Write + std::io::Seek>(
         if path == skip {
             continue;
         }
+        // Do not follow symlinks — they can point outside the source tree.
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            continue;
+        }
         let relative = path.strip_prefix(root).unwrap_or(&path);
         let name = relative.to_string_lossy().replace('\\', "/");
-        if path.is_dir() {
+        if file_type.is_dir() {
             zip.add_directory(format!("{name}/"), options)?;
             count += add_dir(zip, root, &path, skip, options)?;
-        } else if path.is_file() {
+        } else if file_type.is_file() {
             let mut file = File::open(&path)?;
             zip.start_file(name, options)?;
             std::io::copy(&mut file, zip)?;
@@ -513,6 +535,42 @@ mod tests {
             let mode = std::fs::metadata(&result.path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "backup archive must be owner-only, got {mode:o}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_skips_symlinks_inside_sources() {
+        let dir = std::env::temp_dir().join("rupirate-backup-test-symlink");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.txt"), b"hello").unwrap();
+        let outside = dir.join("secret.txt");
+        std::fs::write(&outside, b"do-not-backup").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, dir.join("src/link.txt")).unwrap();
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = outside;
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let config = BackupConfig {
+            sources: dir.join("src").to_string_lossy().into_owned(),
+            destination: dir.join("out").to_string_lossy().into_owned(),
+            keep_days: 30,
+            include_database: false,
+            database_url: String::new(),
+            exclude_tables: String::new(),
+        };
+        let result = Backup::new(&config).run().unwrap();
+        let names = zip_entry_names(&result.path).unwrap();
+        assert!(names.contains(&"a.txt".to_string()));
+        assert!(
+            !names.iter().any(|n| n.contains("link") || n.contains("secret")),
+            "symlink target must not appear in archive: {names:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

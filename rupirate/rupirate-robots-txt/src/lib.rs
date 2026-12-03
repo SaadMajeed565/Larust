@@ -188,17 +188,23 @@ impl RobotsTxt {
 
     fn groups_matching<'a>(&'a self, user_agent: &str) -> impl Iterator<Item = &'a Group> {
         let ua = user_agent.to_ascii_lowercase();
-        // Exact (case-insensitive) agent matches first, then the `*` group.
-        let exact = self.groups.iter().filter(move |g| {
+        // RFC 9309 / Google: the most specific matching user-agent group
+        // wins exclusively. Exact agent matches beat `*`; only fall back
+        // to the wildcard group when no specific group matches.
+        let has_exact = self.groups.iter().any(|g| {
             g.agents
                 .iter()
-                .any(|a| a.to_ascii_lowercase() == ua && a != "*")
+                .any(|a| a != "*" && a.to_ascii_lowercase() == ua)
         });
-        let wildcard = self
-            .groups
-            .iter()
-            .filter(|g| g.agents.iter().any(|a| a == "*"));
-        exact.chain(wildcard)
+        self.groups.iter().filter(move |g| {
+            if has_exact {
+                g.agents
+                    .iter()
+                    .any(|a| a != "*" && a.to_ascii_lowercase() == ua)
+            } else {
+                g.agents.iter().any(|a| a == "*")
+            }
+        })
     }
 }
 
@@ -354,18 +360,20 @@ Sitemap: https://example.com/sitemap.xml
     fn specific_agent_group_applies_to_that_agent_only() {
         let robots = RobotsTxt::parse(SAMPLE);
         assert!(!robots.is_allowed("Googlebot", "/nogooglebot/page.html"));
-        // Googlebot also falls back to the wildcard group.
-        assert!(!robots.is_allowed("Googlebot", "/private/file.html"));
+        // Googlebot has its own group, so the `*` Disallow:/private/ does
+        // not apply (RFC 9309 exclusive most-specific match).
+        assert!(robots.is_allowed("Googlebot", "/private/file.html"));
         assert!(robots.is_allowed("OtherBot", "/nogooglebot/page.html"));
+        assert!(!robots.is_allowed("OtherBot", "/private/file.html"));
     }
 
     #[test]
     fn crawl_delay_and_sitemaps_are_read() {
         let robots = RobotsTxt::parse(SAMPLE);
         assert_eq!(robots.crawl_delay("*"), Some(10.0));
-        // Googlebot has no delay of its own, so it falls back to the
-        // wildcard group's delay.
-        assert_eq!(robots.crawl_delay("Googlebot"), Some(10.0));
+        // Googlebot's own group has no Crawl-delay, and `*` does not apply
+        // once a specific group matched.
+        assert_eq!(robots.crawl_delay("Googlebot"), None);
         assert_eq!(
             robots.sitemaps(),
             ["https://example.com/sitemap.xml".to_string()]

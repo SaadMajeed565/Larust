@@ -1,9 +1,15 @@
 //! The analytics service: Google Analytics 4 Data API reporting.
 
 use laravel::http::client;
+use laravel::time::ToSpan;
 use serde_json::{json, Value};
 
 use crate::period::AnalyticsPeriod;
+
+/// Hard cap for GA4 `limit` so a typo cannot request unbounded rows.
+const MAX_REPORT_ROWS: u32 = 10_000;
+/// Default HTTP deadline for GA4 API calls.
+const REQUEST_TIMEOUT_SECS: i64 = 30;
 
 /// One day of visitors and page views.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -59,6 +65,13 @@ impl Analytics {
                 "Analytics property id is not configured (ANALYTICS_PROPERTY_ID)",
             ));
         }
+        // GA4 property IDs are numeric. Reject anything else so a bad
+        // config value cannot reshape the request URL path.
+        if !self.property_id.chars().all(|c| c.is_ascii_digit()) {
+            return Err(laravel::Error::msg(
+                "Analytics property id must be numeric (ANALYTICS_PROPERTY_ID)",
+            ));
+        }
         if self.access_token.is_empty() {
             return Err(laravel::Error::msg(
                 "Analytics access token is not configured (ANALYTICS_ACCESS_TOKEN)",
@@ -76,6 +89,7 @@ impl Analytics {
         );
         let response = client::post(url)
             .token(&self.access_token)
+            .timeout(REQUEST_TIMEOUT_SECS.seconds())
             .json(body)
             .send()
             .await
@@ -120,12 +134,13 @@ impl Analytics {
         period: &AnalyticsPeriod,
         max_results: u32,
     ) -> laravel::Result<Vec<PageVisit>> {
+        let limit = max_results.clamp(1, MAX_REPORT_ROWS);
         let body = json!({
             "dateRanges": [{ "startDate": period.start_date, "endDate": period.end_date }],
             "dimensions": [{ "name": "pagePath" }, { "name": "pageTitle" }],
             "metrics": [{ "name": "screenPageViews" }],
             "orderBys": [{ "metric": { "metricName": "screenPageViews" }, "desc": true }],
-            "limit": max_results.to_string(),
+            "limit": limit.to_string(),
         });
         let report = self.run_report(body).await?;
         Ok(parse_page_visits(&report))
@@ -137,12 +152,13 @@ impl Analytics {
         period: &AnalyticsPeriod,
         max_results: u32,
     ) -> laravel::Result<Vec<Referrer>> {
+        let limit = max_results.clamp(1, MAX_REPORT_ROWS);
         let body = json!({
             "dateRanges": [{ "startDate": period.start_date, "endDate": period.end_date }],
             "dimensions": [{ "name": "sessionSource" }],
             "metrics": [{ "name": "sessions" }],
             "orderBys": [{ "metric": { "metricName": "sessions" }, "desc": true }],
-            "limit": max_results.to_string(),
+            "limit": limit.to_string(),
         });
         let report = self.run_report(body).await?;
         Ok(parse_referrers(&report))

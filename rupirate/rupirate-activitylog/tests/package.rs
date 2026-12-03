@@ -80,3 +80,24 @@ async fn clean_command_removes_old_entries(app: Application) {
     assert_eq!(logger.all(10).await.unwrap().len(), 1);
     assert_eq!(logger.clean().await.unwrap(), 0);
 }
+
+#[laravel::test(app = create)]
+async fn clean_deletes_rows_older_than_retention(app: Application) {
+    let logger = app.resolve::<ActivityLogger>().await;
+    logger.log("recent").save().await.unwrap();
+
+    // Insert a row whose created_at is well past the default 365-day retention.
+    let ancient = laravel::time::Timestamp::from_second(1_000_000).unwrap();
+    laravel::db::query!(
+        "INSERT INTO activity_log (log_name, description, subject_type, subject_id, causer_type, causer_id, properties, event, created_at, updated_at) VALUES ('default', 'ancient', NULL, NULL, NULL, NULL, NULL, NULL, {ancient}, {ancient})"
+    )
+    .insert()
+    .await
+    .unwrap();
+
+    assert_eq!(logger.all(10).await.unwrap().len(), 2);
+    assert_eq!(logger.clean().await.unwrap(), 1);
+    let remaining = logger.all(10).await.unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].description, "recent");
+}

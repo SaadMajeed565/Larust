@@ -53,6 +53,7 @@ impl ActivityLogger {
 
     /// All activities, newest first.
     pub async fn all(&self, limit: i64) -> laravel::Result<Vec<Activity>> {
+        let limit = clamp_limit(limit);
         db::query!(
             "SELECT id, log_name, description, subject_type, subject_id, causer_type, causer_id, properties, event, created_at, updated_at FROM activity_log ORDER BY id DESC LIMIT {limit}"
         )
@@ -67,6 +68,7 @@ impl ActivityLogger {
         subject_id: i64,
         limit: i64,
     ) -> laravel::Result<Vec<Activity>> {
+        let limit = clamp_limit(limit);
         db::query!(
             "SELECT id, log_name, description, subject_type, subject_id, causer_type, causer_id, properties, event, created_at, updated_at FROM activity_log WHERE subject_type = {subject_type} AND subject_id = {subject_id} ORDER BY id DESC LIMIT {limit}"
         )
@@ -81,6 +83,7 @@ impl ActivityLogger {
         causer_id: i64,
         limit: i64,
     ) -> laravel::Result<Vec<Activity>> {
+        let limit = clamp_limit(limit);
         db::query!(
             "SELECT id, log_name, description, subject_type, subject_id, causer_type, causer_id, properties, event, created_at, updated_at FROM activity_log WHERE causer_type = {causer_type} AND causer_id = {causer_id} ORDER BY id DESC LIMIT {limit}"
         )
@@ -90,24 +93,23 @@ impl ActivityLogger {
 
     /// Delete entries older than the configured retention. Returns the
     /// number of rows removed.
+    ///
+    /// Uses a single `DELETE … WHERE created_at < cutoff` so large logs
+    /// are not loaded into memory row-by-row.
     pub async fn clean(&self) -> laravel::Result<u64> {
-        // Compare epoch seconds in Rust so the cleanup works the same on
-        // every database driver.
-        let cutoff = laravel::now().timestamp().as_second() - self.retention_days as i64 * 86_400;
-        let rows = db::query!("SELECT id, created_at FROM activity_log")
-            .select_as::<ActivityAge>()
-            .await?;
-        let mut deleted = 0u64;
-        for row in rows {
-            if row.created_at.as_second() < cutoff {
-                let id = row.id;
-                deleted += db::query!("DELETE FROM activity_log WHERE id = {id}")
-                    .delete()
-                    .await?;
-            }
-        }
-        Ok(deleted)
+        let cutoff_secs =
+            laravel::now().timestamp().as_second() - self.retention_days as i64 * 86_400;
+        let cutoff = laravel::time::Timestamp::from_second(cutoff_secs)
+            .unwrap_or(laravel::time::Timestamp::UNIX_EPOCH);
+        db::query!("DELETE FROM activity_log WHERE created_at < {cutoff}")
+            .delete()
+            .await
     }
+}
+
+/// Keep query limits in a sane range (reject zero/negative, cap DoS).
+fn clamp_limit(limit: i64) -> i64 {
+    limit.clamp(1, 1_000)
 }
 
 /// One log entry being built. Call `.save().await` to write it.
@@ -187,11 +189,4 @@ impl<'a> LogEntry<'a> {
         .await?;
         found.ok_or_else(|| laravel::Error::msg("activity row disappeared after insert"))
     }
-}
-
-/// Just the columns `clean` needs to read.
-#[derive(Debug, laravel::db::FromRow)]
-struct ActivityAge {
-    id: i64,
-    created_at: laravel::time::Timestamp,
 }

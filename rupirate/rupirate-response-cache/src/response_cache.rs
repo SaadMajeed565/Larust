@@ -52,6 +52,7 @@ pub struct ResponseCache {
     ttl_secs: u64,
     prefix: String,
     add_cache_header: bool,
+    max_body_bytes: usize,
 }
 
 impl ResponseCache {
@@ -62,6 +63,7 @@ impl ResponseCache {
             ttl_secs: config.ttl_secs.max(1),
             prefix: config.prefix.clone(),
             add_cache_header: config.add_cache_header,
+            max_body_bytes: config.max_body_bytes.max(1),
         }
     }
 
@@ -78,6 +80,11 @@ impl ResponseCache {
     /// Whether responses get an `X-Cache: HIT|MISS` header.
     pub fn adds_cache_header(&self) -> bool {
         self.add_cache_header
+    }
+
+    /// Maximum body size the middleware will buffer for caching.
+    pub fn max_body_bytes(&self) -> usize {
+        self.max_body_bytes
     }
 
     /// The cache key for a method + URL pair (same format as [`Self::key_for`]).
@@ -157,6 +164,7 @@ mod tests {
             ttl_secs: 60,
             prefix: "test-cache".to_string(),
             add_cache_header: true,
+            max_body_bytes: 16_777_216,
         })
     }
 

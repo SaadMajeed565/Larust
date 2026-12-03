@@ -45,9 +45,10 @@ pub async fn cache_response(
     let status = response.status().as_u16();
     let http_response = response.into_http();
     let (mut parts, body) = http_response.into_parts();
-    let bytes = axum::body::to_bytes(body, usize::MAX)
+    // Cap buffered body size so a huge public page cannot OOM the worker.
+    let bytes = axum::body::to_bytes(body, cache.max_body_bytes())
         .await
-        .map_err(|e| laravel::Error::msg(e.to_string()))?;
+        .map_err(|e| laravel::Error::msg(format!("response body exceeds cache limit: {e}")))?;
 
     if ResponseCache::is_cacheable_status(status) {
         let cached = CachedResponse {

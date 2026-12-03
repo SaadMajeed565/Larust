@@ -50,6 +50,7 @@ async fn config_defaults_come_from_the_section(app: Application) {
     assert!(config.enabled);
     assert_eq!(config.ttl_secs, 3600);
     assert_eq!(config.prefix, "response-cache");
+    assert_eq!(config.max_body_bytes, 16_777_216);
 }
 
 #[laravel::test(app = create)]
