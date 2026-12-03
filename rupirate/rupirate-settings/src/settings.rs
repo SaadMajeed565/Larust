@@ -23,15 +23,24 @@ pub enum SettingsError {
     InvalidKey(String),
 }
 
-/// The settings service. Resolve it from the container:
+/// The settings service. Resolve it from the container, or build one
+/// in-memory for tests:
 ///
-/// ```ignore
-/// use laravel::container::Inject;
+/// ```rust
+/// # tokio::runtime::Runtime::new().unwrap().block_on(async {
 /// use rupirate_settings::Settings;
 ///
-/// pub async fn show(settings: Inject<Settings>) -> laravel::Result<String> {
-///     Ok(settings.get_or("site.name", "Untitled").await?)
-/// }
+/// let settings = Settings::in_memory();
+/// assert_eq!(
+///     settings.get_or("site.name", "Untitled".to_owned()).await.unwrap(),
+///     "Untitled"
+/// );
+/// settings.set("site.name", "Acme").await.unwrap();
+/// assert_eq!(
+///     settings.get_or("site.name", "Untitled".to_owned()).await.unwrap(),
+///     "Acme"
+/// );
+/// # });
 /// ```
 pub struct Settings {
     store: Store,

@@ -10,10 +10,13 @@ use crate::settings::Settings;
 ///
 /// Install it in an application with:
 ///
-/// ```ignore
+/// ```rust,no_run
+/// use laravel::Application;
+/// use rupirate_settings::SettingsServiceProvider;
+///
 /// Application::configure().with_providers(|providers| {
-///     providers.add(rupirate_settings::SettingsServiceProvider);
-/// })
+///     providers.add(SettingsServiceProvider);
+/// });
 /// ```
 ///
 /// Then resolve [`Settings`] from the container, and run `migrate` once

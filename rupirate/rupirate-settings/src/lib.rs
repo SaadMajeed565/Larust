@@ -4,21 +4,30 @@
 //! table as JSON, are read through a typed API, and are cached in memory
 //! so a hot setting costs no query.
 //!
-//! ```ignore
-//! // src/app.rs
+//! Install the provider in your app:
+//!
+//! ```rust,no_run
+//! use laravel::Application;
+//! use rupirate_settings::SettingsServiceProvider;
+//!
 //! Application::configure().with_providers(|providers| {
-//!     providers.add(rupirate_settings::SettingsServiceProvider);
-//! })
+//!     providers.add(SettingsServiceProvider);
+//! });
 //! ```
 //!
-//! ```ignore
-//! use laravel::container::Inject;
+//! Or use the in-memory store directly (handy in tests):
+//!
+//! ```rust
+//! # tokio::runtime::Runtime::new().unwrap().block_on(async {
 //! use rupirate_settings::Settings;
 //!
-//! pub async fn show(settings: Inject<Settings>) -> String {
-//!     settings.set("site.name", "Acme").await.unwrap();
-//!     settings.get::<String>("site.name").await.unwrap().unwrap()
-//! }
+//! let settings = Settings::in_memory();
+//! settings.set("site.name", "Acme").await.unwrap();
+//! assert_eq!(
+//!     settings.get::<String>("site.name").await.unwrap(),
+//!     Some("Acme".into())
+//! );
+//! # });
 //! ```
 
 pub mod commands;
