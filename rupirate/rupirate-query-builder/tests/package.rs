@@ -1,7 +1,7 @@
-use laravel::Application;
-use laravel::testing::MakesHttpRequests;
 use laravel::container::Inject;
 use laravel::http::{Json, Request};
+use laravel::testing::MakesHttpRequests;
+use laravel::Application;
 use rupirate_query_builder::{
     AllowedFilter, AllowedSort, Page, QueryBuilderConfig, QueryBuilderService,
     QueryBuilderServiceProvider,
@@ -16,9 +16,21 @@ struct Post {
 
 fn posts() -> Vec<Post> {
     vec![
-        Post { id: 1, title: "Rust basics".into(), votes: 10 },
-        Post { id: 2, title: "Laravel Rust".into(), votes: 42 },
-        Post { id: 3, title: "Rust async".into(), votes: 7 },
+        Post {
+            id: 1,
+            title: "Rust basics".into(),
+            votes: 10,
+        },
+        Post {
+            id: 2,
+            title: "Laravel Rust".into(),
+            votes: 42,
+        },
+        Post {
+            id: 3,
+            title: "Rust async".into(),
+            votes: 7,
+        },
     ]
 }
 

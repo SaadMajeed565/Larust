@@ -138,7 +138,11 @@ fn nth_weekday(year: i32, month: u32, weekday: chrono::Weekday, n: u32) -> Naive
 
 /// Last weekday of a month (e.g. last Monday of May).
 fn last_weekday(year: i32, month: u32, weekday: chrono::Weekday) -> NaiveDate {
-    let (ny, nm) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+    let (ny, nm) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
     let mut d = NaiveDate::from_ymd_opt(ny, nm, 1).unwrap() - chrono::Duration::days(1);
     while d.weekday() != weekday {
         d -= chrono::Duration::days(1);
@@ -151,14 +155,14 @@ fn us(year: i32) -> Vec<Holiday> {
     let easter = easter_sunday(year);
     vec![
         observed_us(fixed(year, 1, 1, "New Year's Day").date, "New Year's Day"),
-        Holiday::new(
-            "Martin Luther King Jr. Day",
-            nth_weekday(year, 1, Mon, 3),
-        ),
+        Holiday::new("Martin Luther King Jr. Day", nth_weekday(year, 1, Mon, 3)),
         Holiday::new("Presidents' Day", nth_weekday(year, 2, Mon, 3)),
         Holiday::new("Memorial Day", last_weekday(year, 5, Mon)),
         observed_us(fixed(year, 6, 19, "Juneteenth").date, "Juneteenth"),
-        observed_us(fixed(year, 7, 4, "Independence Day").date, "Independence Day"),
+        observed_us(
+            fixed(year, 7, 4, "Independence Day").date,
+            "Independence Day",
+        ),
         Holiday::new("Labor Day", nth_weekday(year, 9, Mon, 1)),
         Holiday::new("Columbus Day", nth_weekday(year, 10, Mon, 2)),
         observed_us(fixed(year, 11, 11, "Veterans Day").date, "Veterans Day"),
@@ -200,7 +204,10 @@ fn de(year: i32) -> Vec<Holiday> {
         Holiday::new("Good Friday", easter - chrono::Duration::days(2)),
         Holiday::new("Easter Monday", easter + chrono::Duration::days(1)),
         fixed(year, 5, 1, "Labour Day"),
-        Holiday::new("German Unity Day", fixed(year, 10, 3, "German Unity Day").date),
+        Holiday::new(
+            "German Unity Day",
+            fixed(year, 10, 3, "German Unity Day").date,
+        ),
         fixed(year, 12, 25, "Christmas Day"),
         fixed(year, 12, 26, "Second Christmas Day"),
     ]
@@ -245,7 +252,10 @@ fn ca(year: i32) -> Vec<Holiday> {
     vec![
         fixed(year, 1, 1, "New Year's Day"),
         Holiday::new("Good Friday", easter - chrono::Duration::days(2)),
-        Holiday::new("Victoria Day", nth_weekday(year, 5, Mon, 3) - chrono::Duration::days(7)),
+        Holiday::new(
+            "Victoria Day",
+            nth_weekday(year, 5, Mon, 3) - chrono::Duration::days(7),
+        ),
         fixed(year, 7, 1, "Canada Day"),
         Holiday::new("Labour Day", nth_weekday(year, 9, Mon, 1)),
         Holiday::new("Thanksgiving Day", nth_weekday(year, 10, Mon, 2)),
@@ -324,8 +334,9 @@ mod tests {
     #[test]
     fn de_and_fr_easter_dependents() {
         let de = Holidays::for_country("DE", 2026);
-        assert!(de.iter().any(|h| h.name == "Easter Monday"
-            && h.date.to_string() == "2026-04-06"));
+        assert!(de
+            .iter()
+            .any(|h| h.name == "Easter Monday" && h.date.to_string() == "2026-04-06"));
         let fr = Holidays::for_country("FR", 2026);
         assert!(fr
             .iter()
@@ -337,10 +348,7 @@ mod tests {
     fn is_holiday_and_on() {
         let christmas = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
         assert!(Holidays::is_holiday("US", christmas));
-        assert_eq!(
-            Holidays::on("US", christmas).unwrap().name,
-            "Christmas Day"
-        );
+        assert_eq!(Holidays::on("US", christmas).unwrap().name, "Christmas Day");
         assert!(!Holidays::is_holiday(
             "US",
             NaiveDate::from_ymd_opt(2026, 12, 24).unwrap()

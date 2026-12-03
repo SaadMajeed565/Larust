@@ -66,11 +66,7 @@ impl Report {
     /// Parse a Lighthouse JSON report (the `--output=json` document).
     pub fn from_json(json: &str) -> Result<Self, LighthouseError> {
         let raw: RawReport = serde_json::from_str(json)?;
-        let score = |name: &str| {
-            raw.categories
-                .get(name)
-                .and_then(|c| c.score)
-        };
+        let score = |name: &str| raw.categories.get(name).and_then(|c| c.score);
         Ok(Self {
             url: raw.requested_url.or(raw.final_url).unwrap_or_default(),
             performance: score("performance"),

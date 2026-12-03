@@ -24,7 +24,10 @@ impl ServiceProvider for PermissionServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             Ok(Permissions::new(
-                app.config().section::<PermissionConfig>().default_guard.clone(),
+                app.config()
+                    .section::<PermissionConfig>()
+                    .default_guard
+                    .clone(),
             ))
         });
 

@@ -1,5 +1,6 @@
-use laravel::Application;
 use laravel::http::client;
+use laravel::testing::MakesHttpRequests;
+use laravel::Application;
 use rupirate_analytics::{Analytics, AnalyticsPeriod, AnalyticsServiceProvider};
 use serde_json::json;
 
@@ -31,7 +32,10 @@ async fn fetch_visitors_and_page_views_via_fake(app: Application) {
     );
 
     let analytics = app.resolve::<Analytics>().await;
-    let rows = analytics.fetch_visitors_and_page_views(&AnalyticsPeriod::days(7)).await.unwrap();
+    let rows = analytics
+        .fetch_visitors_and_page_views(&AnalyticsPeriod::days(7))
+        .await
+        .unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].date, "2026-12-01");
     assert_eq!(rows[0].visitors, 120);
@@ -57,7 +61,10 @@ async fn fetch_pages_and_referrers_via_fake(app: Application) {
     );
 
     let analytics = app.resolve::<Analytics>().await;
-    let pages = analytics.fetch_most_visited_pages(&AnalyticsPeriod::month(), 10).await.unwrap();
+    let pages = analytics
+        .fetch_most_visited_pages(&AnalyticsPeriod::month(), 10)
+        .await
+        .unwrap();
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].path, "/pricing");
     assert_eq!(pages[0].views, 512);

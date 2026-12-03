@@ -23,7 +23,10 @@ pub mod webhook;
 
 pub use cashier::{Billable, Cashier};
 pub use config::CashierConfig;
-pub use models::{CheckoutSession, Customer, Invoice, PortalSession, Price, Subscription, SubscriptionItem, SubscriptionStatus};
+pub use models::{
+    CheckoutSession, Customer, Invoice, PortalSession, Price, Subscription, SubscriptionItem,
+    SubscriptionStatus,
+};
 pub use provider::CashierServiceProvider;
 pub use stripe::StripeClient;
-pub use webhook::{WebhookEvent, WebhookReceived, verify_signature};
+pub use webhook::{verify_signature, WebhookEvent, WebhookReceived};

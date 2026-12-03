@@ -1,8 +1,10 @@
-use laravel::Application;
 use laravel::model::{create, model};
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::time::Timestamp;
-use rupirate_tenancy::{IdentifyTenant, Tenancy, TenancyServiceProvider, TenantCache, TenantStorage};
+use laravel::Application;
+use rupirate_tenancy::{
+    IdentifyTenant, Tenancy, TenancyServiceProvider, TenantCache, TenantStorage,
+};
 
 /// Minimal test application: testing env + the tenancy provider + a
 /// tenant-identified `/whoami` route.
@@ -199,10 +201,7 @@ async fn middleware_identifies_tenant_by_header(app: Application) {
         .assert_ok()
         .assert_see("acme");
 
-    app.get("/whoami")
-        .await
-        .assert_ok()
-        .assert_see("central");
+    app.get("/whoami").await.assert_ok().assert_see("central");
 
     app.get("/whoami")
         .header("X-Tenant", "missing")
@@ -226,13 +225,19 @@ async fn cache_keys_are_scoped_per_tenant(app: Application) {
     tenancy.initialize(&tenant).await.unwrap();
     assert_eq!(cache.key("dashboard"), "tenant:acme:dashboard");
 
-    cache.put("dashboard", &"acme report", 10.minutes()).await.unwrap();
+    cache
+        .put("dashboard", &"acme report", 10.minutes())
+        .await
+        .unwrap();
     assert_eq!(
         cache.get::<String>("dashboard").await.unwrap(),
         Some("acme report".to_owned())
     );
     assert!(
-        laravel::cache::get::<String>("dashboard").await.unwrap().is_none(),
+        laravel::cache::get::<String>("dashboard")
+            .await
+            .unwrap()
+            .is_none(),
         "the unprefixed key holds nothing"
     );
     assert_eq!(
@@ -262,7 +267,19 @@ async fn storage_paths_are_scoped_per_tenant(app: Application) {
         storage.path("invoices/1.pdf"),
         "tenants/acme/invoices/1.pdf"
     );
-    assert_eq!(storage.path("/leading/slash.txt"), "tenants/acme/leading/slash.txt");
+    assert_eq!(
+        storage.path("/leading/slash.txt"),
+        "tenants/acme/leading/slash.txt"
+    );
+    assert_eq!(
+        storage.path("../../outside.txt"),
+        "tenants/acme/outside.txt"
+    );
+    assert_eq!(
+        storage.path("invoices/../../../outside.txt"),
+        "tenants/acme/outside.txt"
+    );
+    assert_eq!(storage.path("../"), "tenants/acme/");
 
     tenancy.forget(&tenant).await.unwrap();
     assert_eq!(storage.path("invoices/1.pdf"), "invoices/1.pdf");

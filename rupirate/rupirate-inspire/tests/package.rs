@@ -1,5 +1,5 @@
-use laravel::Application;
 use laravel::testing::MakesHttpRequests;
+use laravel::Application;
 use rupirate_inspire::InspireServiceProvider;
 
 /// Minimal test application: testing env + the inspire provider.

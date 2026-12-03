@@ -41,4 +41,4 @@ pub use guard::SanctumGuard;
 pub use middleware::{CheckAbilities, CheckAbility};
 pub use models::PersonalAccessToken;
 pub use provider::SanctumServiceProvider;
-pub use sanctum::{NewAccessToken, SANCTUM_TOKEN_ID_KEY, Sanctum};
+pub use sanctum::{NewAccessToken, Sanctum, SANCTUM_TOKEN_ID_KEY};

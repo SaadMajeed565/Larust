@@ -30,10 +30,7 @@ pub struct ScrambleConfig {
     /// URI patterns excluded from the document, comma-separated.
     /// A pattern ending in `/*` excludes everything under that prefix;
     /// any other pattern excludes one exact URI.
-    #[env(
-        "SCRAMBLE_EXCLUDE_PATHS",
-        default = "/docs,/docs/*,/up"
-    )]
+    #[env("SCRAMBLE_EXCLUDE_PATHS", default = "/docs,/docs/*,/up")]
     pub exclude_paths: String,
 
     /// Add a `bearerAuth` HTTP security scheme and require it on every

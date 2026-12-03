@@ -1,5 +1,5 @@
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
+use laravel::Application;
 use rupirate_settings::{Settings, SettingsServiceProvider};
 use serde::{Deserialize, Serialize};
 
@@ -30,20 +30,35 @@ async fn settings_round_trip_typed_values(app: Application) {
     settings.set("site.users", 42).await.unwrap();
     settings.set("site.open", true).await.unwrap();
     settings
-        .set("mail.from", MailFrom { name: "Acme".into(), address: "hi@acme.test".into() })
+        .set(
+            "mail.from",
+            MailFrom {
+                name: "Acme".into(),
+                address: "hi@acme.test".into(),
+            },
+        )
         .await
         .unwrap();
 
-    assert_eq!(settings.get::<String>("site.name").await.unwrap(), Some("Acme".to_owned()));
+    assert_eq!(
+        settings.get::<String>("site.name").await.unwrap(),
+        Some("Acme".to_owned())
+    );
     assert_eq!(settings.get::<i64>("site.users").await.unwrap(), Some(42));
     assert_eq!(settings.get::<bool>("site.open").await.unwrap(), Some(true));
     assert_eq!(
         settings.get::<MailFrom>("mail.from").await.unwrap(),
-        Some(MailFrom { name: "Acme".into(), address: "hi@acme.test".into() })
+        Some(MailFrom {
+            name: "Acme".into(),
+            address: "hi@acme.test".into()
+        })
     );
     assert_eq!(settings.get::<String>("missing").await.unwrap(), None);
     assert_eq!(
-        settings.get_or("missing", "fallback".to_owned()).await.unwrap(),
+        settings
+            .get_or("missing", "fallback".to_owned())
+            .await
+            .unwrap(),
         "fallback"
     );
     assert!(settings.has("site.name").await.unwrap());
@@ -86,9 +101,15 @@ async fn settings_cache_stays_fresh(app: Application) {
     settings.set("k", "v1").await.unwrap();
     assert_eq!(settings.all().await.unwrap().len(), 1);
     settings.set("k", "v2").await.unwrap();
-    assert_eq!(settings.get::<String>("k").await.unwrap(), Some("v2".to_owned()));
+    assert_eq!(
+        settings.get::<String>("k").await.unwrap(),
+        Some("v2".to_owned())
+    );
     settings.clear_cache();
-    assert_eq!(settings.get::<String>("k").await.unwrap(), Some("v2".to_owned()));
+    assert_eq!(
+        settings.get::<String>("k").await.unwrap(),
+        Some("v2".to_owned())
+    );
 }
 
 #[laravel::test(app = create)]

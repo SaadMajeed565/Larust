@@ -1,6 +1,6 @@
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
 use laravel::testing::MakesHttpRequests;
+use laravel::Application;
 use rupirate_health::{Check, CheckResult, Health, HealthServiceProvider, HealthStatus};
 
 /// Minimal test application: testing env, in-memory SQLite, a writable
@@ -38,7 +38,12 @@ async fn health_route_reports_ok(app: Application) {
     response.assert_ok();
     let report: serde_json::Value = serde_json::from_str(&response.text()).unwrap();
     assert_eq!(report["status"], "ok");
-    let names: Vec<&str> = report["results"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> = report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
     assert!(names.contains(&"database"));
     assert!(names.contains(&"writable-directory"));
     assert!(names.contains(&"passing"));
@@ -56,7 +61,9 @@ async fn failing_check_makes_report_failed(app: Application) {
         fn name(&self) -> &str {
             "failing"
         }
-        fn run(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = CheckResult> + Send + '_>> {
+        fn run(
+            &self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CheckResult> + Send + '_>> {
             Box::pin(async move { CheckResult::failed("failing", "Broken on purpose.") })
         }
     }

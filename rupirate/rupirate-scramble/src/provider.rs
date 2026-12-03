@@ -2,8 +2,8 @@ use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 
-use crate::Scramble;
 use crate::config::ScrambleConfig;
+use crate::Scramble;
 
 /// Entry point for the scramble package.
 ///

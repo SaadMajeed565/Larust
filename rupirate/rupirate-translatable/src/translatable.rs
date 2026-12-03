@@ -21,8 +21,15 @@ impl Translations {
     }
 
     /// Build from locale/value pairs.
-    pub fn from_pairs(pairs: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>) -> Self {
-        Self(pairs.into_iter().map(|(k, v)| (k.into(), v.into())).collect())
+    pub fn from_pairs(
+        pairs: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>,
+    ) -> Self {
+        Self(
+            pairs
+                .into_iter()
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect(),
+        )
     }
 
     /// Read a locale, falling back: requested → `fallback_locale` →
@@ -241,7 +248,10 @@ mod tests {
         fields.set("name", "fr", "Ballon rouge");
         fields.set("description", "en", "A bouncy ball.");
         assert_eq!(fields.get("name", "fr", "en"), Some("Ballon rouge"));
-        assert_eq!(fields.get("description", "fr", "en"), Some("A bouncy ball."));
+        assert_eq!(
+            fields.get("description", "fr", "en"),
+            Some("A bouncy ball.")
+        );
         assert_eq!(fields.locales("name"), vec!["en", "fr"]);
         assert_eq!(fields.fields(), vec!["description", "name"]);
         fields.forget("name", "fr");
@@ -261,6 +271,9 @@ mod tests {
         fields.set("name", "en", "Red ball");
         fields.set("name", "fr", "Ballon rouge");
         assert_eq!(service.translate(&fields, "name"), Some("Ballon rouge"));
-        assert_eq!(service.translate_in(&fields, "name", "de"), Some("Red ball"));
+        assert_eq!(
+            service.translate_in(&fields, "name", "de"),
+            Some("Red ball")
+        );
     }
 }

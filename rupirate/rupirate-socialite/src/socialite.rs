@@ -31,7 +31,10 @@ pub struct Socialite {
 impl Socialite {
     /// Build from the package config.
     pub fn new(config: SocialiteConfig) -> Self {
-        Self { routes: config.routes, prefix: config.prefix }
+        Self {
+            routes: config.routes,
+            prefix: config.prefix,
+        }
     }
 
     /// Whether the package registered its routes.

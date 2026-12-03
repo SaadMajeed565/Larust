@@ -16,8 +16,7 @@ pub struct OnboardUser {
 #[workflow(name = "testbed.onboard-user")]
 impl OnboardUser {
     async fn handle(self, run: &Run) -> laravel::Result<()> {
-        run.step("send welcome email", self.send_welcome_email())
-            .await?;
+        run.step("send welcome email", self.send_welcome_email()).await?;
 
         run.sleep(3.days()).await?;
 
@@ -31,7 +30,9 @@ impl OnboardUser {
     async fn send_welcome_email(&self) -> laravel::Result<()> {
         let user = User::find_or_fail(self.user_id).await?;
         mail::to(&user.email)
-            .send(WelcomeMail { name: user.name.clone() })
+            .send(WelcomeMail {
+                name: user.name.clone(),
+            })
             .await?;
         Ok(())
     }

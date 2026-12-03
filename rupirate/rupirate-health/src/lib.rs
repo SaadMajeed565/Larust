@@ -12,7 +12,10 @@ pub mod health;
 pub mod http;
 pub mod provider;
 
-pub use checks::{Check, CheckResult, DatabaseCheck, EnvironmentCheck, HealthStatus, HttpCheck, WritableDirectoryCheck};
+pub use checks::{
+    Check, CheckResult, DatabaseCheck, EnvironmentCheck, HealthStatus, HttpCheck,
+    WritableDirectoryCheck,
+};
 pub use config::HealthConfig;
 pub use health::{Health, HealthReport};
 pub use provider::HealthServiceProvider;

@@ -32,12 +32,12 @@
 //! `ALGOLIA_API_KEY`, in which case the provider reads the scout config.
 
 use laravel::http::client::{self};
-use serde_json::{Map, Value as Json, json};
+use serde_json::{json, Map, Value as Json};
 
 use crate::algolia::AlgoliaEngine;
 use crate::engine::{
-    Document as ScoutDocument, Engine as ScoutEngine, Filter as ScoutFilter, Operator as ScoutOperator,
-    Sort as ScoutSort,
+    Document as ScoutDocument, Engine as ScoutEngine, Filter as ScoutFilter,
+    Operator as ScoutOperator, Sort as ScoutSort,
 };
 use crate::http::segment;
 use laravel::search::{Document, Engine, Hits, Index, Operator, Ranking, Search};
@@ -122,7 +122,14 @@ impl Engine for AlgoliaFrameworkEngine {
         let limit = search.limit.unwrap_or(1000);
         let results = self
             .engine
-            .search(&index.name, &search.terms, &filters, &sort, search.offset, limit)
+            .search(
+                &index.name,
+                &search.terms,
+                &filters,
+                &sort,
+                search.offset,
+                limit,
+            )
             .await?;
         Ok(Hits::new(results.keys(), results.total).raw(results.raw))
     }
@@ -141,7 +148,9 @@ impl Engine for AlgoliaFrameworkEngine {
             .filter(|field| field.text.is_some())
             .map(|field| field.name)
             .collect();
-        searchable.sort_by_key(|name| std::cmp::Reverse(index.field(name).map_or(1, |field| field.weight)));
+        searchable.sort_by_key(|name| {
+            std::cmp::Reverse(index.field(name).map_or(1, |field| field.weight))
+        });
         let facets: Vec<&str> = index
             .fields
             .iter()

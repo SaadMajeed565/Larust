@@ -34,6 +34,6 @@ pub mod ui;
 
 pub use config::ScrambleConfig;
 pub use document::{OpenApi, Operation, Parameter};
-pub use generator::{DocumentedRoute, generate};
+pub use generator::{generate, DocumentedRoute};
 pub use provider::ScrambleServiceProvider;
 pub use service::Scramble;

@@ -61,5 +61,8 @@ pub enum ExcelError {
 
 /// A row that couldn't be mapped, as a [`ExcelError::InvalidRow`].
 pub fn invalid_row(row: usize, message: impl Into<String>) -> ExcelError {
-    ExcelError::InvalidRow { row, message: message.into() }
+    ExcelError::InvalidRow {
+        row,
+        message: message.into(),
+    }
 }

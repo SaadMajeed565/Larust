@@ -57,10 +57,7 @@ impl TemporaryDirectory {
             let path = parent.join(name);
             match std::fs::create_dir(&path) {
                 Ok(()) => {
-                    return Ok(Self {
-                        path,
-                        keep: false,
-                    });
+                    return Ok(Self { path, keep: false });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     counter += 1;
@@ -84,10 +81,7 @@ impl TemporaryDirectory {
             let path = parent.join(name);
             match std::fs::create_dir(&path) {
                 Ok(()) => {
-                    return Ok(Self {
-                        path,
-                        keep: false,
-                    });
+                    return Ok(Self { path, keep: false });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     counter += 1;

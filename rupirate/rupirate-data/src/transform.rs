@@ -92,6 +92,9 @@ mod tests {
 
     #[test]
     fn non_objects_pass_through() {
-        assert_eq!(Transform::new().only(["a"]).apply(json!([1, 2])), json!([1, 2]));
+        assert_eq!(
+            Transform::new().only(["a"]).apply(json!([1, 2])),
+            json!([1, 2])
+        );
     }
 }

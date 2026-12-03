@@ -23,9 +23,7 @@ pub async fn create_token(
     sanctum: Inject<Sanctum>,
     Authenticated(user): Authenticated<User>,
 ) -> laravel::Result<Json<serde_json::Value>> {
-    let token = sanctum
-        .create_token(&user, "testbed", &["read", "write"], None)
-        .await?;
+    let token = sanctum.create_token(&user, "testbed", &["read", "write"], None).await?;
     Ok(Json(json!({ "token": token.plain_text_token })))
 }
 
@@ -80,16 +78,15 @@ impl Data for CreatePostData {
 /// Note: the framework's default web/API middleware runs
 /// ConvertEmptyStringsToNull, so an empty-string title arrives as JSON null
 /// and decode fails — that is a client error (422), not a server error.
-pub async fn data_demo(
-    data: Inject<DataService>,
-    request: Request,
-) -> laravel::Result<Json<serde_json::Value>> {
+pub async fn data_demo(data: Inject<DataService>, request: Request) -> laravel::Result<Json<serde_json::Value>> {
     let value: serde_json::Value = request.parse()?;
     let dto = data
         .decode::<CreatePostData>(value)
         .map_err(|e| laravel::Error::new(422, e))?;
     let title_len = dto.title.len();
-    Ok(Json(json!({ "ok": true, "title_len": title_len, "status": dto.status })))
+    Ok(Json(
+        json!({ "ok": true, "title_len": title_len, "status": dto.status }),
+    ))
 }
 
 /// Route params come via `Params<T>`, not a bare `String` (a bare String

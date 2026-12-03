@@ -399,7 +399,9 @@ impl Passport {
             let matches = match row.code_challenge_method.as_deref() {
                 Some("plain") => constant_time_eq(verifier.as_bytes(), challenge.as_bytes()),
                 _ => constant_time_eq(
-                    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())).as_bytes(),
+                    URL_SAFE_NO_PAD
+                        .encode(Sha256::digest(verifier.as_bytes()))
+                        .as_bytes(),
                     challenge.as_bytes(),
                 ),
             };

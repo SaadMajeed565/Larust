@@ -1,8 +1,8 @@
 use laravel::db;
 use laravel::http::{Middleware, Next, Request, Response};
 
-use crate::Tenancy;
 use crate::models::Tenant;
+use crate::Tenancy;
 
 /// Identify the request's tenant and run the request as that tenant.
 ///

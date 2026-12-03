@@ -286,7 +286,12 @@ fn parse_content_xml(xml: &str) -> Result<Sheet, OdsError> {
                 let local = e.name().local_name();
                 match local.as_ref() {
                     // An empty row element is a row with no cells.
-                    "table-row" if in_table => rows.push(Vec::new()),
+                    "table-row" if in_table => {
+                        if rows.len() >= MAX_ROWS {
+                            return Err(OdsError::Invalid("sheet has too many rows".to_string()));
+                        }
+                        rows.push(Vec::new());
+                    }
                     // An empty cell element is an empty cell.
                     "table-cell" if current_row.is_some() => {
                         let mut repeat = 1usize;

@@ -32,4 +32,4 @@ pub use config::TagsConfig;
 pub use models::Tag as TagModel;
 pub use provider::TagsServiceProvider;
 pub use stores::{DbTagStore, InMemoryTagStore};
-pub use tags::{HasTags, SyncChanges, Tag, TagError, TagService, TagStore, slugify};
+pub use tags::{slugify, HasTags, SyncChanges, Tag, TagError, TagService, TagStore};

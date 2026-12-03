@@ -1,5 +1,5 @@
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
+use laravel::Application;
 use rupirate_activitylog::{ActivityLogServiceProvider, ActivityLogger};
 use serde_json::json;
 
@@ -49,8 +49,14 @@ async fn log_and_query_activities(app: Application) {
 #[laravel::test(app = create)]
 async fn log_with_changes_diff(app: Application) {
     let logger = app.resolve::<ActivityLogger>().await;
-    let old = json!({ "title": "Old", "views": 1 }).as_object().unwrap().clone();
-    let new = json!({ "title": "New", "views": 1 }).as_object().unwrap().clone();
+    let old = json!({ "title": "Old", "views": 1 })
+        .as_object()
+        .unwrap()
+        .clone();
+    let new = json!({ "title": "New", "views": 1 })
+        .as_object()
+        .unwrap()
+        .clone();
 
     let activity = logger
         .log("updated post")

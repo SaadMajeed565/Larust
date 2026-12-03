@@ -6,8 +6,8 @@ use laravel::http::Request;
 use laravel::model::Model;
 use serde::de::DeserializeOwned;
 
+use crate::sanctum::{id_from_string, SANCTUM_TOKEN_ID_KEY};
 use crate::Sanctum;
-use crate::sanctum::{SANCTUM_TOKEN_ID_KEY, id_from_string};
 
 /// Authenticate API requests with a personal access token.
 ///

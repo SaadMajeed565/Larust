@@ -8,7 +8,11 @@ set -u
 BASE="${1:-http://127.0.0.1:8000}"
 LOG="$(cd "$(dirname "$0")" && pwd)/exercise-results.log"
 : > "$LOG"
-PASS=0; FAIL=0
+PASS=0; FAIL=0; SKIP=0
+
+skip() { # skip <name> <reason>
+    echo "SKIP $1 -- $2" | tee -a "$LOG"; SKIP=$((SKIP+1))
+}
 
 check() { # check <name> <expected-status> <url> [curl-args...]
     local name="$1" want="$2" url="$3"; shift 3
@@ -87,21 +91,36 @@ check "mailcoach lists (authed)" 200 "$BASE/admin/mailcoach" -b /tmp/exercise-co
 check_body "mailcoach lists content" "Testbed List" "$BASE/admin/mailcoach" -b /tmp/exercise-cookies.txt
 
 echo "== exports / tools ==" | tee -a "$LOG"
-check "xlsx export" 200 "$BASE/exports/users.xlsx"
-check "csv export" 200 "$BASE/exports/users.csv"
-check "ods export" 200 "$BASE/exports/users.ods"
+check "xlsx export" 200 "$BASE/exports/users.xlsx" -b /tmp/exercise-cookies.txt
+check "csv export" 200 "$BASE/exports/users.csv" -b /tmp/exercise-cookies.txt
+check "ods export" 200 "$BASE/exports/users.ods" -b /tmp/exercise-cookies.txt
+check "xlsx export (guest)" 401 "$BASE/exports/users.xlsx"
+check "csv export (guest)" 401 "$BASE/exports/users.csv"
+check "ods export (guest)" 401 "$BASE/exports/users.ods"
 check "simple csv" 200 "$BASE/exports/simple.csv"
 check "pdf text" 200 "$BASE/exports/pdf-text"
 check "tools page" 200 "$BASE/tools"
 check "db dump" 200 "$BASE/tools/dump"
-check "pg dump" 200 "$BASE/tools/dump-pg"
-check "mysql dump" 200 "$BASE/tools/dump-mysql"
+if command -v pg_dump >/dev/null 2>&1; then
+    check "pg dump" 200 "$BASE/tools/dump-pg"
+else
+    skip "pg dump" "pg_dump not installed"
+fi
+if command -v mysqldump >/dev/null 2>&1; then
+    check "mysql dump" 200 "$BASE/tools/dump-mysql"
+else
+    skip "mysql dump" "mysqldump not installed"
+fi
 # Public-host TLS is NOT TESTED here: the proxy blocks external TLS handshakes
 # and the crate verifies strictly against webpki roots (self-signed fails too).
 # The parsing path is exercised against the local self-signed cert instead.
 check "ssl local cert" 200 "$BASE/tools/ssl-local"
 check_body "ssl local matches localhost" "true" "$BASE/tools/ssl-local"
-check_body "screenshot (no chrome)" "chrome binary not found" "$BASE/tools/screenshot"
+if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
+    check_body "screenshot" '"ok":true' "$BASE/tools/screenshot"
+else
+    check_body "screenshot (no chrome)" "chrome binary not found" "$BASE/tools/screenshot"
+fi
 check_body "chrome pdf (no chrome)" "headless browser not found" "$BASE/tools/pdf"
 check_body "lighthouse (no lighthouse)" "lighthouse binary not found" "$BASE/tools/lighthouse"
 check "contact form" 200 "$BASE/contact"
@@ -109,7 +128,8 @@ check "tenant (no header)" 200 "$BASE/tenant"
 
 echo "== billing ==" | tee -a "$LOG"
 check "invoices (authed)" 200 "$BASE/billing/invoices" -b /tmp/exercise-cookies.txt
-check "invoice pdf" 200 "$BASE/billing/invoices/1/pdf" -b /tmp/exercise-cookies.txt
+INVOICE_PATH=$(curl -s -b /tmp/exercise-cookies.txt "$BASE/billing/invoices" | grep -o '/billing/invoices/[0-9]*/pdf' | head -1)
+check "invoice pdf" 200 "$BASE$INVOICE_PATH" -b /tmp/exercise-cookies.txt
 check "subscription" 200 "$BASE/billing/subscription" -b /tmp/exercise-cookies.txt
 # Checkout POST needs a fresh CSRF token (rotates on login): take it from an
 # authed form page.
@@ -126,4 +146,4 @@ check "socialite facebook redirect" 302 "$BASE/auth/facebook"
 check "framework mock redirect" 302 "$BASE/login/mock/redirect"
 
 echo "" | tee -a "$LOG"
-echo "RESULT: $PASS passed, $FAIL failed" | tee -a "$LOG"
+echo "RESULT: $PASS passed, $FAIL failed, $SKIP skipped" | tee -a "$LOG"

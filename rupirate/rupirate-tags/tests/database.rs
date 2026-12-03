@@ -25,13 +25,19 @@ async fn db_store_attach_sync_and_scopes(app: Application) {
         .attach_names("posts", 1, &["rust", "web"], None)
         .await
         .unwrap();
-    service.attach_names("posts", 2, &["rust"], None).await.unwrap();
+    service
+        .attach_names("posts", 2, &["rust"], None)
+        .await
+        .unwrap();
 
     let tags = service.tags_for("posts", 1).await.unwrap();
     assert_eq!(tags.len(), 2);
 
     // Attach is idempotent.
-    service.attach_names("posts", 1, &["rust"], None).await.unwrap();
+    service
+        .attach_names("posts", 1, &["rust"], None)
+        .await
+        .unwrap();
     assert_eq!(service.tags_for("posts", 1).await.unwrap().len(), 2);
 
     let changes = service

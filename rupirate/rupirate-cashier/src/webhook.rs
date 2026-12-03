@@ -105,12 +105,20 @@ impl WebhookEvent {
             "customer.created" => Self::CustomerCreated(serde_json::from_value(object)?),
             "customer.updated" => Self::CustomerUpdated(serde_json::from_value(object)?),
             "customer.deleted" => Self::CustomerDeleted(serde_json::from_value(object)?),
-            "customer.subscription.created" => Self::SubscriptionCreated(serde_json::from_value(object)?),
-            "customer.subscription.updated" => Self::SubscriptionUpdated(serde_json::from_value(object)?),
-            "customer.subscription.deleted" => Self::SubscriptionDeleted(serde_json::from_value(object)?),
+            "customer.subscription.created" => {
+                Self::SubscriptionCreated(serde_json::from_value(object)?)
+            }
+            "customer.subscription.updated" => {
+                Self::SubscriptionUpdated(serde_json::from_value(object)?)
+            }
+            "customer.subscription.deleted" => {
+                Self::SubscriptionDeleted(serde_json::from_value(object)?)
+            }
             "invoice.paid" => Self::InvoicePaid(serde_json::from_value(object)?),
             "invoice.payment_failed" => Self::InvoicePaymentFailed(serde_json::from_value(object)?),
-            "checkout.session.completed" => Self::CheckoutSessionCompleted(serde_json::from_value(object)?),
+            "checkout.session.completed" => {
+                Self::CheckoutSessionCompleted(serde_json::from_value(object)?)
+            }
             other => Self::Unknown {
                 kind: other.to_owned(),
                 object,
@@ -143,10 +151,16 @@ pub fn verify_signature(
         }
     }
     let Some(timestamp) = timestamp else {
-        return Err(laravel::abort_with(400, "the Stripe-Signature header has no timestamp"));
+        return Err(laravel::abort_with(
+            400,
+            "the Stripe-Signature header has no timestamp",
+        ));
     };
     if signatures.is_empty() {
-        return Err(laravel::abort_with(400, "the Stripe-Signature header has no v1 signature"));
+        return Err(laravel::abort_with(
+            400,
+            "the Stripe-Signature header has no v1 signature",
+        ));
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -172,7 +186,10 @@ pub fn verify_signature(
             return Ok(());
         }
     }
-    Err(laravel::abort_with(400, "the webhook's signature doesn't match"))
+    Err(laravel::abort_with(
+        400,
+        "the webhook's signature doesn't match",
+    ))
 }
 
 /// Compare two byte strings without leaking, through timing, where they

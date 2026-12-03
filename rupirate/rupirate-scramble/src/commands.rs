@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
-use laravel::Application;
-use laravel::console::{Console, clap};
+use laravel::console::{clap, Console};
 use laravel::container::Inject;
+use laravel::Application;
 
 use crate::Scramble;
 
@@ -57,7 +57,10 @@ impl Export {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "openapi.json".to_owned());
-            std::fs::write(&ui_path, crate::ui::docs_page(&file_name, &scramble.config().ui_title))?;
+            std::fs::write(
+                &ui_path,
+                crate::ui::docs_page(&file_name, &scramble.config().ui_title),
+            )?;
             console.info(format!("Wrote the docs page to `{}`.", ui_path.display()));
         }
 

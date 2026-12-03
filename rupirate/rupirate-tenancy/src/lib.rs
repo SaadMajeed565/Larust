@@ -37,4 +37,4 @@ pub use middleware::IdentifyTenant;
 pub use models::Tenant;
 pub use provider::TenancyServiceProvider;
 pub use storage::TenantStorage;
-pub use tenancy::{TENANT_CONTEXT_KEY, Tenancy};
+pub use tenancy::{Tenancy, TENANT_CONTEXT_KEY};

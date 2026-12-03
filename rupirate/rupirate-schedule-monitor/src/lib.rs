@@ -16,5 +16,7 @@ pub mod monitor;
 pub mod provider;
 
 pub use config::ScheduleMonitorConfig;
-pub use monitor::{MonitorIssue, MonitoredTaskFailed, RunStatus, ScheduleMonitor, TaskRun, TaskStatus};
+pub use monitor::{
+    MonitorIssue, MonitoredTaskFailed, RunStatus, ScheduleMonitor, TaskRun, TaskStatus,
+};
 pub use provider::ScheduleMonitorServiceProvider;

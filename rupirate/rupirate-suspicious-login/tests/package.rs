@@ -1,14 +1,15 @@
 use std::net::IpAddr;
 
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
+use laravel::Application;
 use rupirate_suspicious_login::{
     LoginContext, SuspiciousLogin, SuspiciousLoginConfig, SuspiciousLoginDetected,
     SuspiciousLoginServiceProvider, Verdict,
 };
 
 const CHROME_MAC: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
-const FIREFOX_WIN: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0";
+const FIREFOX_WIN: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0";
 
 /// Minimal test application: testing env + the suspicious-login provider.
 fn create() -> Application {
@@ -38,10 +39,7 @@ async fn new_device_is_suspicious_through_the_service(app: Application) {
     let login = app.resolve::<SuspiciousLogin>().await;
     let ip: IpAddr = "203.0.113.10".parse().unwrap();
     login.check_and_record("user-1", &LoginContext::new(ip, CHROME_MAC));
-    let verdict = login.check(
-        "user-1",
-        &LoginContext::new(ip, FIREFOX_WIN),
-    );
+    let verdict = login.check("user-1", &LoginContext::new(ip, FIREFOX_WIN));
     assert!(matches!(verdict, Verdict::NewDevice { .. }));
 }
 

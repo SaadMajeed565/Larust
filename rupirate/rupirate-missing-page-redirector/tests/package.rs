@@ -1,9 +1,9 @@
-use laravel::Application;
-use laravel::testing::MakesHttpRequests;
 use laravel::http::Response;
 use laravel::routing::Router;
+use laravel::testing::MakesHttpRequests;
+use laravel::Application;
 use rupirate_missing_page_redirector::{
-    MissingPageRedirectorServiceProvider, redirect_missing_pages,
+    redirect_missing_pages, MissingPageRedirectorServiceProvider,
 };
 
 /// Minimal test application: testing env, two redirect rules, and the

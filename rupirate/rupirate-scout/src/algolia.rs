@@ -15,7 +15,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use laravel::http::client::{self, PendingRequest};
-use serde_json::{Map, Value as Json, json};
+use serde_json::{json, Map, Value as Json};
 
 use crate::engine::{Document, Engine, Filter, Hit, Operator, Results, Sort};
 use crate::http::{found, segment, successful};
@@ -86,7 +86,8 @@ impl AlgoliaEngine {
         if requests.is_empty() {
             return Ok(());
         }
-        let request = client::post(self.index_write_url(index, "/batch")).json(json!({ "requests": requests }));
+        let request = client::post(self.index_write_url(index, "/batch"))
+            .json(json!({ "requests": requests }));
         successful(self.request(request).send().await)?;
 
         Ok(())
@@ -181,7 +182,10 @@ impl Engine for AlgoliaEngine {
         })
     }
 
-    fn flush<'a>(&'a self, index: &'a str) -> Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + 'a>> {
+    fn flush<'a>(
+        &'a self,
+        index: &'a str,
+    ) -> Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             let request = client::post(self.index_write_url(index, "/clear"));
             found(self.request(request).send().await)?;
@@ -204,7 +208,10 @@ pub fn expression(filters: &[Filter]) -> laravel::Result<String> {
 fn comparison(filter: &Filter) -> laravel::Result<String> {
     let value = |value: &Json| -> laravel::Result<String> {
         match value {
-            Json::String(text) => Ok(format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))),
+            Json::String(text) => Ok(format!(
+                "\"{}\"",
+                text.replace('\\', "\\\\").replace('"', "\\\"")
+            )),
             Json::Number(_) | Json::Bool(_) => Ok(value.to_string()),
             Json::Null => Err(laravel::Error::msg(
                 "Algolia filters can't compare with null; filter on a value instead",

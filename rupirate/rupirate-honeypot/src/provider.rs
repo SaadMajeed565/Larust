@@ -25,8 +25,8 @@ impl ServiceProvider for HoneypotServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.singleton(|app| async move {
-            Ok(Honeypot::new(app.config().section::<HoneypotConfig>()))
-        });
+        app.singleton(
+            |app| async move { Ok(Honeypot::new(app.config().section::<HoneypotConfig>())) },
+        );
     }
 }

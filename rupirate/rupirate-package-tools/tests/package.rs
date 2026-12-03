@@ -1,5 +1,5 @@
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
+use laravel::Application;
 use rupirate_package_tools::{
     Package, PackageTools, PackageToolsConfig, PackageToolsServiceProvider,
 };
@@ -64,7 +64,5 @@ async fn make_command_scaffolds_a_package(app: Application) {
 
 #[laravel::test(app = create)]
 async fn make_command_rejects_a_bad_name(app: Application) {
-    app.command("package:make Bad_Name")
-        .await
-        .assert_failed();
+    app.command("package:make Bad_Name").await.assert_failed();
 }

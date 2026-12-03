@@ -1,5 +1,5 @@
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
+use laravel::Application;
 use rupirate_og_image::{OgImage, OgImageConfig, OgImageServiceProvider};
 
 /// Minimal test application: testing env + the og-image provider.
@@ -42,10 +42,7 @@ async fn svg_rendering_needs_no_font(app: Application) {
 
 #[laravel::test(app = create)]
 async fn generate_command_writes_a_png(app: Application) {
-    let dir = std::env::temp_dir().join(format!(
-        "rupirate-og-image-test-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("rupirate-og-image-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let output = dir.join("og.png");
     app.command(&format!(
@@ -66,10 +63,8 @@ async fn generate_command_writes_a_png(app: Application) {
 
 #[laravel::test(app = create)]
 async fn generate_command_writes_svg_without_a_font(app: Application) {
-    let dir = std::env::temp_dir().join(format!(
-        "rupirate-og-image-svg-test-{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("rupirate-og-image-svg-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let output = dir.join("og.svg");
     app.command(&format!(

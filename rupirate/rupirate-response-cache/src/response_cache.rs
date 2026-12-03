@@ -247,13 +247,19 @@ mod tests {
         assert!(with_cookie.is_private());
         let private = CachedResponse {
             status: 200,
-            headers: vec![("cache-control".to_string(), "private, max-age=0".to_string())],
+            headers: vec![(
+                "cache-control".to_string(),
+                "private, max-age=0".to_string(),
+            )],
             body: vec![],
         };
         assert!(private.is_private());
         let public = CachedResponse {
             status: 200,
-            headers: vec![("cache-control".to_string(), "public, max-age=60".to_string())],
+            headers: vec![(
+                "cache-control".to_string(),
+                "public, max-age=60".to_string(),
+            )],
             body: vec![],
         };
         assert!(!public.is_private());

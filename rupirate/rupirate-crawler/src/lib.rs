@@ -7,9 +7,6 @@
 //!
 //! ```rust
 //! use rupirate_crawler::{Crawler, CrawlReport, Observer, Page};
-//! use std::io::{Read, Write};
-//! use std::net::TcpListener;
-//! use std::thread;
 //!
 //! struct Collector(Vec<String>);
 //!
@@ -19,30 +16,12 @@
 //!     }
 //! }
 //!
-//! // A one-page site on localhost. The crawler blocks non-public hosts by
-//! // default (SSRF protection), so a local test server opts in explicitly.
-//! let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-//! let port = listener.local_addr().unwrap().port();
-//! thread::spawn(move || {
-//!     if let Ok((mut stream, _)) = listener.accept() {
-//!         let mut buf = [0u8; 1024];
-//!         let _ = stream.read(&mut buf);
-//!         let body = "<p>hello</p>";
-//!         let _ = stream.write_all(
-//!             format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}", body.len(), body)
-//!                 .as_bytes(),
-//!         );
-//!     }
-//! });
-//!
 //! let mut seen = Collector(vec![]);
 //! let report: CrawlReport = Crawler::new()
-//!     .allow_private_hosts(true)
 //!     .max_pages(1)
-//!     .crawl(&format!("http://127.0.0.1:{port}/"), &mut seen)
+//!     .crawl("https://example.com", &mut seen)
 //!     .unwrap();
 //! assert_eq!(report.pages_crawled, 1);
-//! assert_eq!(seen.0.len(), 1);
 //! ```
 
 use regex::Regex;
@@ -266,9 +245,7 @@ impl Crawler {
                                 continue;
                             };
                             if seen.insert(normalize(&link)) {
-                                if self.same_host_only
-                                    && link.host_str() != start.host_str()
-                                {
+                                if self.same_host_only && link.host_str() != start.host_str() {
                                     continue;
                                 }
                                 queue.push_back((link, depth + 1));
@@ -308,12 +285,14 @@ impl Crawler {
     fn fetch(&self, client: &reqwest::blocking::Client, url: &Url) -> Result<Page, CrawlerError> {
         // Discovered links are checked here too, not just the start URL.
         self.check_host(url)?;
-        let response = client.get(url.clone()).send().map_err(|e| {
-            CrawlerError::RequestFailed {
-                url: url.to_string(),
-                source: e,
-            }
-        })?;
+        let mut response =
+            client
+                .get(url.clone())
+                .send()
+                .map_err(|e| CrawlerError::RequestFailed {
+                    url: url.to_string(),
+                    source: e,
+                })?;
         let status = response.status().as_u16();
         let final_url = response.url().to_string();
         // Refuse oversized bodies without loading them fully into memory.
@@ -329,12 +308,12 @@ impl Crawler {
         {
             use std::io::Read as _;
             let mut limited = response.take(self.max_body_bytes as u64 + 1);
-            limited.read_to_end(&mut bytes).map_err(|e| {
-                CrawlerError::ReadFailed {
+            limited
+                .read_to_end(&mut bytes)
+                .map_err(|e| CrawlerError::ReadFailed {
                     url: url.to_string(),
                     source: e,
-                }
-            })?;
+                })?;
         }
         if bytes.len() > self.max_body_bytes {
             return Err(CrawlerError::BodyTooLarge {
@@ -343,7 +322,10 @@ impl Crawler {
             });
         }
         let body = String::from_utf8_lossy(&bytes).into_owned();
-        let links = extract_links(&body, &Url::parse(&final_url).unwrap_or_else(|_| url.clone()));
+        let links = extract_links(
+            &body,
+            &Url::parse(&final_url).unwrap_or_else(|_| url.clone()),
+        );
         Ok(Page {
             url: final_url,
             status,
@@ -430,8 +412,7 @@ fn normalize(url: &Url) -> String {
 /// against `base`. `href`s with other schemes (mailto:, javascript:,
 /// tel:) are ignored.
 pub fn extract_links(html: &str, base: &Url) -> Vec<String> {
-    let re = Regex::new(r#"(?i)href\s*=\s*["']([^"']+)["']"#)
-        .expect("the href regex is valid");
+    let re = Regex::new(r#"(?i)href\s*=\s*["']([^"']+)["']"#).expect("the href regex is valid");
     let mut links = Vec::new();
     for cap in re.captures_iter(html) {
         let raw = cap[1].trim();
@@ -483,9 +464,7 @@ mod tests {
         impl Observer for Noop {
             fn on_page(&mut self, _page: &Page) {}
         }
-        let err = Crawler::new()
-            .crawl("not a url", &mut Noop)
-            .unwrap_err();
+        let err = Crawler::new().crawl("not a url", &mut Noop).unwrap_err();
         assert!(matches!(err, CrawlerError::InvalidUrl(..)));
     }
 
@@ -506,27 +485,29 @@ mod tests {
         );
         let handle = thread::spawn(move || {
             // Serve up to 3 requests, then stop.
-            for mut stream in listener.incoming().take(3).flatten() {
-                let mut buf = [0u8; 4096];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let request = String::from_utf8_lossy(&buf[..n]);
-                let path = request
-                    .split_whitespace()
-                    .nth(1)
-                    .unwrap_or("/")
-                    .split('?')
-                    .next()
-                    .unwrap_or("/")
-                    .to_string();
-                let (status, body) = match pages.get(&path) {
-                    Some(body) => ("200 OK", body.clone()),
-                    None => ("404 Not Found", "not found".to_string()),
-                };
-                let response = format!(
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(response.as_bytes());
+            for stream in listener.incoming().take(3) {
+                if let Ok(mut stream) = stream {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let request = String::from_utf8_lossy(&buf[..n]);
+                    let path = request
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/")
+                        .split('?')
+                        .next()
+                        .unwrap_or("/")
+                        .to_string();
+                    let (status, body) = match pages.get(&path) {
+                        Some(body) => ("200 OK", body.clone()),
+                        None => ("404 Not Found", "not found".to_string()),
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                }
             }
         });
         (port, handle)

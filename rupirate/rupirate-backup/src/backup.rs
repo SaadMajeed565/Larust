@@ -123,7 +123,11 @@ impl Backup {
 
         zip.finish()?;
         let size = std::fs::metadata(&path)?.len();
-        Ok(BackupResult { path, size_bytes: size, files: count })
+        Ok(BackupResult {
+            path,
+            size_bytes: size,
+            files: count,
+        })
     }
 
     /// Existing backups, newest first.
@@ -152,7 +156,8 @@ impl Backup {
     /// Delete backups older than the configured retention. Returns how
     /// many were removed.
     pub fn clean(&self) -> laravel::Result<usize> {
-        let cutoff = SystemTime::now() - std::time::Duration::from_secs(self.keep_days as u64 * 86_400);
+        let cutoff =
+            SystemTime::now() - std::time::Duration::from_secs(self.keep_days as u64 * 86_400);
         let mut removed = 0usize;
         for backup in self.list() {
             if backup.created_at < cutoff {
@@ -368,7 +373,9 @@ mod tests {
 
     #[test]
     fn backup_filename_format() {
-        let at = DateTime::parse_from_rfc3339("2026-12-02T11:05:38+00:00").unwrap().with_timezone(&Utc);
+        let at = DateTime::parse_from_rfc3339("2026-12-02T11:05:38+00:00")
+            .unwrap()
+            .with_timezone(&Utc);
         assert_eq!(Backup::backup_filename(at), "backup-20261202-110538.zip");
     }
 

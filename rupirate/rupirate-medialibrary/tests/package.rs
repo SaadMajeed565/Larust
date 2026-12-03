@@ -2,8 +2,8 @@ use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use image::ImageFormat;
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
+use laravel::Application;
 use rupirate_medialibrary::{MediaLibrary, MediaLibraryServiceProvider};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -37,7 +37,15 @@ fn png_bytes(width: u32, height: u32) -> Vec<u8> {
 async fn add_and_list_media(app: Application) {
     let library = app.resolve::<MediaLibrary>().await;
     let media = library
-        .add_media("post", 1, "images", "photo", "photo.png", &png_bytes(400, 200), Some("image/png"))
+        .add_media(
+            "post",
+            1,
+            "images",
+            "photo",
+            "photo.png",
+            &png_bytes(400, 200),
+            Some("image/png"),
+        )
         .await
         .unwrap();
 
@@ -46,19 +54,56 @@ async fn add_and_list_media(app: Application) {
     assert_eq!(media.collection_name, "images");
     assert_eq!(media.size, png_bytes(400, 200).len() as i64);
     assert!(library.url(&media, None).starts_with("/storage/media/"));
-    assert!(library.url(&media, Some("thumb")).contains("thumb-photo.png"));
+    assert!(library
+        .url(&media, Some("thumb"))
+        .contains("thumb-photo.png"));
 
     let listed = library.media_for("post", 1, "images").await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, media.id);
-    assert!(library.first_media("post", 1, "other").await.unwrap().is_none());
+    assert!(library
+        .first_media("post", 1, "other")
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[laravel::test(app = create)]
+async fn traversal_file_names_stay_inside_the_media_directory(app: Application) {
+    let library = app.resolve::<MediaLibrary>().await;
+    let media = library
+        .add_media(
+            "post",
+            6,
+            "images",
+            "photo",
+            "../../evil.png",
+            &png_bytes(10, 10),
+            Some("image/png"),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(media.file_name, "evil.png");
+    let inside = library.root().join(media.id.to_string()).join("evil.png");
+    assert!(inside.exists());
+    assert!(!library.root().join("evil.png").exists());
+    assert!(library.read(&media, None).is_ok());
 }
 
 #[laravel::test(app = create)]
 async fn image_conversions_are_generated_on_disk(app: Application) {
     let library = app.resolve::<MediaLibrary>().await;
     let media = library
-        .add_media("post", 2, "images", "photo", "photo.png", &png_bytes(400, 200), Some("image/png"))
+        .add_media(
+            "post",
+            2,
+            "images",
+            "photo",
+            "photo.png",
+            &png_bytes(400, 200),
+            Some("image/png"),
+        )
         .await
         .unwrap();
 
@@ -72,7 +117,15 @@ async fn image_conversions_are_generated_on_disk(app: Application) {
 
     // Non-images get no conversions.
     let doc = library
-        .add_media("post", 2, "docs", "notes", "notes.txt", b"hello", Some("text/plain"))
+        .add_media(
+            "post",
+            2,
+            "docs",
+            "notes",
+            "notes.txt",
+            b"hello",
+            Some("text/plain"),
+        )
         .await
         .unwrap();
     assert!(doc.conversions.as_deref().unwrap_or_default().is_empty());
@@ -83,7 +136,15 @@ async fn image_conversions_are_generated_on_disk(app: Application) {
 async fn delete_media_removes_row_and_files(app: Application) {
     let library = app.resolve::<MediaLibrary>().await;
     let media = library
-        .add_media("post", 3, "images", "photo", "photo.png", &png_bytes(10, 10), Some("image/png"))
+        .add_media(
+            "post",
+            3,
+            "images",
+            "photo",
+            "photo.png",
+            &png_bytes(10, 10),
+            Some("image/png"),
+        )
         .await
         .unwrap();
     let dir = library.root().join(media.id.to_string());
@@ -99,10 +160,24 @@ async fn delete_media_removes_row_and_files(app: Application) {
 async fn regenerate_command_rebuilds_conversions(app: Application) {
     let library = app.resolve::<MediaLibrary>().await;
     let media = library
-        .add_media("post", 4, "images", "photo", "photo.png", &png_bytes(300, 300), Some("image/png"))
+        .add_media(
+            "post",
+            4,
+            "images",
+            "photo",
+            "photo.png",
+            &png_bytes(300, 300),
+            Some("image/png"),
+        )
         .await
         .unwrap();
-    std::fs::remove_dir_all(library.root().join(media.id.to_string()).join("conversions")).unwrap();
+    std::fs::remove_dir_all(
+        library
+            .root()
+            .join(media.id.to_string())
+            .join("conversions"),
+    )
+    .unwrap();
     assert!(library.read(&media, Some("thumb")).is_err());
 
     app.command("media:regenerate").await.assert_successful();
@@ -113,9 +188,21 @@ async fn regenerate_command_rebuilds_conversions(app: Application) {
 async fn clear_command_removes_everything(app: Application) {
     let library = app.resolve::<MediaLibrary>().await;
     library
-        .add_media("post", 5, "images", "photo", "photo.png", &png_bytes(10, 10), Some("image/png"))
+        .add_media(
+            "post",
+            5,
+            "images",
+            "photo",
+            "photo.png",
+            &png_bytes(10, 10),
+            Some("image/png"),
+        )
         .await
         .unwrap();
     app.command("media:clear").await.assert_successful();
-    assert!(library.media_for("post", 5, "images").await.unwrap().is_empty());
+    assert!(library
+        .media_for("post", 5, "images")
+        .await
+        .unwrap()
+        .is_empty());
 }

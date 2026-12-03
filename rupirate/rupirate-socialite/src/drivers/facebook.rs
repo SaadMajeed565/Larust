@@ -37,9 +37,13 @@ impl Driver for Facebook {
             .send()
             .await
             .and_then(|response| response.json())
-            .map_err(|error| Error::Provider(format!("couldn't fetch Facebook's user info: {error}")))?;
+            .map_err(|error| {
+                Error::Provider(format!("couldn't fetch Facebook's user info: {error}"))
+            })?;
         if !claims.is_object() {
-            return Err(Error::Provider("Facebook's user info isn't a JSON object".into()));
+            return Err(Error::Provider(
+                "Facebook's user info isn't a JSON object".into(),
+            ));
         }
 
         let id = claims
@@ -55,14 +59,20 @@ impl Driver for Facebook {
             .map(str::to_owned);
         Ok(Profile {
             id,
-            name: claims.get("name").and_then(Value::as_str).map(str::to_owned),
+            name: claims
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             nickname: None,
             // Facebook only returns the email when the user granted it,
             // and it is the address Facebook verified for the account.
-            email: claims.get("email").and_then(Value::as_str).map(|address| Email {
-                address: address.to_owned(),
-                verified: true,
-            }),
+            email: claims
+                .get("email")
+                .and_then(Value::as_str)
+                .map(|address| Email {
+                    address: address.to_owned(),
+                    verified: true,
+                }),
             avatar,
             raw: claims,
         })
@@ -76,8 +86,14 @@ mod tests {
     #[test]
     fn facebook_endpoints() {
         let driver = Facebook;
-        assert_eq!(driver.authorize_url(), "https://www.facebook.com/v19.0/dialog/oauth");
-        assert_eq!(driver.token_url(), "https://graph.facebook.com/v19.0/oauth/access_token");
+        assert_eq!(
+            driver.authorize_url(),
+            "https://www.facebook.com/v19.0/dialog/oauth"
+        );
+        assert_eq!(
+            driver.token_url(),
+            "https://graph.facebook.com/v19.0/oauth/access_token"
+        );
         assert_eq!(driver.scopes(), ["email", "public_profile"]);
     }
 }

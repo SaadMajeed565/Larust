@@ -1,4 +1,3 @@
-use laravel::Application;
 use laravel::config::database::ConnectionConfig;
 use laravel::config::search::{EngineConfig, Search as SearchConfig};
 use laravel::db::{self};
@@ -6,9 +5,13 @@ use laravel::http::client::{self, Request};
 use laravel::model::{create, model};
 use laravel::search::{self, Searchable};
 use laravel::testing::MakesConsoleRequests;
-use serde_json::{Map, Value as Json, json};
+use laravel::Application;
+use serde_json::{json, Map, Value as Json};
 
-use rupirate_scout::{CollectionEngine, Engine, Filter, MeilisearchEngine, Operator, Scout, ScoutServiceProvider, Searchable as ScoutSearchable, Sort, TypesenseEngine};
+use rupirate_scout::{
+    CollectionEngine, Engine, Filter, MeilisearchEngine, Operator, Scout, ScoutServiceProvider,
+    Searchable as ScoutSearchable, Sort, TypesenseEngine,
+};
 
 /// Minimal test application: testing env + the scout provider, sqlite in
 /// memory, and the framework's search pointed at the `algolia` engine this
@@ -23,7 +26,9 @@ fn create() -> Application {
         ])
         .with_config(|config, _| {
             config.database.default = "app".into();
-            config.database.add_connection("app", ConnectionConfig::new("sqlite::memory:"));
+            config
+                .database
+                .add_connection("app", ConnectionConfig::new("sqlite::memory:"));
             config.set(SearchConfig {
                 engine: EngineConfig::custom("algolia").into(),
                 ..SearchConfig::default()
@@ -83,10 +88,7 @@ impl ScoutSearchable for Article {
 fn sent_to(http: &client::HttpFake, method: &str, path: &str) -> Vec<Request> {
     http.sent()
         .into_iter()
-        .filter(|request| {
-            request.method().as_str() == method
-                && request.url().contains(path)
-        })
+        .filter(|request| request.method().as_str() == method && request.url().contains(path))
         .collect()
 }
 
@@ -107,9 +109,21 @@ async fn scout_indexes_and_searches_searchable_records(app: Application) {
 
     local
         .index_records(&[
-            Article { id: 1, title: "Rust for web developers".into(), published: true },
-            Article { id: 2, title: "Go concurrency".into(), published: true },
-            Article { id: 3, title: "Rust drafts".into(), published: false },
+            Article {
+                id: 1,
+                title: "Rust for web developers".into(),
+                published: true,
+            },
+            Article {
+                id: 2,
+                title: "Go concurrency".into(),
+                published: true,
+            },
+            Article {
+                id: 3,
+                title: "Rust drafts".into(),
+                published: false,
+            },
         ])
         .await
         .unwrap();
@@ -124,7 +138,14 @@ async fn scout_indexes_and_searches_searchable_records(app: Application) {
     assert_eq!(found.total, 1);
     assert_eq!(found.keys(), [json!(1)]);
 
-    local.delete_record(&Article { id: 1, title: String::new(), published: true }).await.unwrap();
+    local
+        .delete_record(&Article {
+            id: 1,
+            title: String::new(),
+            published: true,
+        })
+        .await
+        .unwrap();
     let found = local.search("articles", "rust").get().await.unwrap();
     assert_eq!(found.total, 1);
     assert_eq!(found.keys(), [json!(3)]);
@@ -213,7 +234,10 @@ async fn meilisearch_driver_sends_scout_requests(app: Application) {
             "meili.test/indexes/posts/search",
             json!({ "hits": [{ "objectID": 5 }], "totalHits": 1, "estimatedTotalHits": 1 }),
         )
-        .with("meili.test/indexes/posts/documents*", json!({ "taskUid": 1 }))
+        .with(
+            "meili.test/indexes/posts/documents*",
+            json!({ "taskUid": 1 }),
+        )
         .prevent_stray_requests();
 
     let engine = MeilisearchEngine::new("http://meili.test", Some("secret".to_string()));
@@ -228,7 +252,14 @@ async fn meilisearch_driver_sends_scout_requests(app: Application) {
         .await
         .unwrap();
     let found = engine
-        .search("posts", "rust", &[Filter::new("published", Operator::Eq, true)], &[Sort::new("rank", true)], 0, 10)
+        .search(
+            "posts",
+            "rust",
+            &[Filter::new("published", Operator::Eq, true)],
+            &[Sort::new("rank", true)],
+            0,
+            10,
+        )
         .await
         .unwrap();
     assert_eq!(found.keys(), [json!(5)]);
@@ -274,13 +305,19 @@ async fn typesense_driver_indexes_and_searches(app: Application) {
         )
         .await
         .unwrap();
-    let found = engine.search("posts", "rust", &[], &[], 0, 10).await.unwrap();
+    let found = engine
+        .search("posts", "rust", &[], &[], 0, 10)
+        .await
+        .unwrap();
     assert_eq!(found.keys(), [json!("7")]);
     assert_eq!(found.total, 1);
 
     let searches = sent_to(&http, "POST", "/collections/posts/documents/search");
     assert_eq!(searches.len(), 1);
-    assert_eq!(searches[0].json::<Json>().unwrap()["query_by"], json!("title"));
+    assert_eq!(
+        searches[0].json::<Json>().unwrap()["query_by"],
+        json!("title")
+    );
 }
 
 #[laravel::test(app = create)]
@@ -309,7 +346,10 @@ fn engine_debug_redacts_api_keys() {
         !debug.contains("CANARY_ALGOLIA_KEY_12345"),
         "AlgoliaEngine Debug leaked the API key: {debug}"
     );
-    let meili = MeilisearchEngine::new("http://meili.test", Some("CANARY_MEILI_KEY_67890".to_string()));
+    let meili = MeilisearchEngine::new(
+        "http://meili.test",
+        Some("CANARY_MEILI_KEY_67890".to_string()),
+    );
     let debug = format!("{meili:?}");
     assert!(
         !debug.contains("CANARY_MEILI_KEY_67890"),

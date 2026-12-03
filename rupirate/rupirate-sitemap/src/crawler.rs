@@ -103,8 +103,22 @@ pub fn resolve(origin: &str, current: &str, link: &str) -> Option<String> {
     if let Some(ext) = path_part.rsplit('.').next() {
         if matches!(
             ext.to_ascii_lowercase().as_str(),
-            "jpg" | "jpeg" | "png" | "gif" | "svg" | "webp" | "ico" | "pdf" | "zip" | "css"
-                | "js" | "mp4" | "mp3" | "woff" | "woff2" | "ttf"
+            "jpg"
+                | "jpeg"
+                | "png"
+                | "gif"
+                | "svg"
+                | "webp"
+                | "ico"
+                | "pdf"
+                | "zip"
+                | "css"
+                | "js"
+                | "mp4"
+                | "mp3"
+                | "woff"
+                | "woff2"
+                | "ttf"
         ) && path_part.contains('.')
         {
             return None;
@@ -188,10 +202,7 @@ mod tests {
     #[test]
     fn extracts_quoted_and_unquoted_hrefs() {
         let html = r#"<a href="/about">About</a><a HREF='/contact'>C</a><a href=/plain>P</a><img src="/x.png">"#;
-        assert_eq!(
-            extract_links(html),
-            vec!["/about", "/contact", "/plain"]
-        );
+        assert_eq!(extract_links(html), vec!["/about", "/contact", "/plain"]);
     }
 
     #[test]
@@ -206,12 +217,22 @@ mod tests {
             Some("https://example.com/blog/next".to_string())
         );
         assert_eq!(
-            resolve(origin, "https://example.com/blog/post", "https://other.com/x"),
+            resolve(
+                origin,
+                "https://example.com/blog/post",
+                "https://other.com/x"
+            ),
             Some("https://other.com/x".to_string())
         );
         assert_eq!(resolve(origin, "https://example.com/", "#top"), None);
-        assert_eq!(resolve(origin, "https://example.com/", "mailto:a@b.c"), None);
+        assert_eq!(
+            resolve(origin, "https://example.com/", "mailto:a@b.c"),
+            None
+        );
         assert_eq!(resolve(origin, "https://example.com/", "/logo.png"), None);
-        assert_eq!(resolve(origin, "https://example.com/", "//cdn.example.com/x"), Some("https://cdn.example.com/x".to_string()));
+        assert_eq!(
+            resolve(origin, "https://example.com/", "//cdn.example.com/x"),
+            Some("https://cdn.example.com/x".to_string())
+        );
     }
 }

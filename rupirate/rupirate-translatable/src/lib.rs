@@ -25,6 +25,4 @@ pub mod translatable;
 
 pub use config::TranslatableConfig;
 pub use provider::TranslatableServiceProvider;
-pub use translatable::{
-    HasTranslations, TranslatableFields, TranslatableService, Translations,
-};
+pub use translatable::{HasTranslations, TranslatableFields, TranslatableService, Translations};

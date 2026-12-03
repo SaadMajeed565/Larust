@@ -104,8 +104,8 @@ impl Image {
 
     /// Resize to `width`, keeping the aspect ratio.
     pub fn width_to(mut self, width: u32) -> Self {
-        let height = (self.image.height() as f64 * width as f64 / self.image.width() as f64)
-            .round() as u32;
+        let height =
+            (self.image.height() as f64 * width as f64 / self.image.width() as f64).round() as u32;
         self.image = self.image.resize_exact(
             width.max(1),
             height.max(1),
@@ -116,8 +116,8 @@ impl Image {
 
     /// Resize to `height`, keeping the aspect ratio.
     pub fn height_to(mut self, height: u32) -> Self {
-        let width = (self.image.width() as f64 * height as f64 / self.image.height() as f64)
-            .round() as u32;
+        let width =
+            (self.image.width() as f64 * height as f64 / self.image.height() as f64).round() as u32;
         self.image = self.image.resize_exact(
             width.max(1),
             height.max(1),
@@ -232,16 +232,14 @@ impl Image {
                         source: e,
                     })
             }
-            "png" | "gif" | "webp" | "bmp" => self.image.save(path).map_err(|e| {
-                ImageError::Unwritable {
+            "png" | "gif" | "webp" | "bmp" => {
+                self.image.save(path).map_err(|e| ImageError::Unwritable {
                     path: path.display().to_string(),
                     source: e,
-                }
-            }),
+                })
+            }
             _ => {
-                return Err(ImageError::UnsupportedFormat(
-                    path.display().to_string(),
-                ));
+                return Err(ImageError::UnsupportedFormat(path.display().to_string()));
             }
         };
         result
@@ -350,11 +348,7 @@ mod tests {
     #[test]
     fn chained_operations_and_png_round_trip() {
         let path = temp_path("chain.png");
-        test_image()
-            .resize(10, 5)
-            .grayscale()
-            .save(&path)
-            .unwrap();
+        test_image().resize(10, 5).grayscale().save(&path).unwrap();
         let loaded = Image::load(&path).unwrap();
         assert_eq!(loaded.width(), 10);
         assert_eq!(loaded.height(), 5);

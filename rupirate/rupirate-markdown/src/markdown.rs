@@ -1,6 +1,6 @@
 //! Markdown → HTML rendering, built on `pulldown-cmark`.
 
-use pulldown_cmark::{Event, Options, Parser, Tag, html};
+use pulldown_cmark::{html, Event, Options, Parser, Tag};
 
 /// Whether a link/image destination uses a scheme that can execute
 /// script when clicked or loaded: `javascript:`, `data:` (links), or
@@ -51,7 +51,10 @@ fn sanitize_events<'a>(parser: Parser<'a>) -> Vec<Event<'a>> {
             }
             Event::End(tag) => {
                 if suppressed > 0
-                    && matches!(tag, pulldown_cmark::TagEnd::Link | pulldown_cmark::TagEnd::Image)
+                    && matches!(
+                        tag,
+                        pulldown_cmark::TagEnd::Link | pulldown_cmark::TagEnd::Image
+                    )
                 {
                     suppressed -= 1;
                 } else {
@@ -157,7 +160,8 @@ mod tests {
 
     #[test]
     fn renders_tables_and_task_lists() {
-        let html = Markdown::new().to_html("| A | B |\n|---|---|\n| 1 | 2 |\n\n- [x] done\n- [ ] todo\n");
+        let html =
+            Markdown::new().to_html("| A | B |\n|---|---|\n| 1 | 2 |\n\n- [x] done\n- [ ] todo\n");
         assert!(html.contains("<table>"));
         assert!(html.contains("checkbox"));
     }
@@ -171,7 +175,8 @@ mod tests {
             footnotes: true,
             smart_punctuation: false,
         };
-        let html = Markdown::from_config(&config).to_html("~~gone~~ and a note[^1].\n\n[^1]: The note.\n");
+        let html =
+            Markdown::from_config(&config).to_html("~~gone~~ and a note[^1].\n\n[^1]: The note.\n");
         assert!(!html.contains("<del>gone</del>"));
         assert!(html.contains("footnote"));
     }
@@ -194,7 +199,10 @@ mod tests {
         assert!(!html.contains("<img"), "raw img tag leaked: {html}");
         assert!(!html.contains("<b>"), "raw b tag leaked: {html}");
         assert!(html.contains("hello"), "plain text must survive: {html}");
-        assert!(html.contains("bold"), "text inside raw tags must survive: {html}");
+        assert!(
+            html.contains("bold"),
+            "text inside raw tags must survive: {html}"
+        );
     }
 
     #[test]
@@ -209,15 +217,30 @@ mod tests {
             "vbscript:msgbox(1)",
         ] {
             let html = Markdown::new().to_html(&format!("[click]({dest})"));
-            assert!(!html.contains("javascript:"), "href leaked for {dest}: {html}");
-            assert!(!html.contains("data:text/html"), "href leaked for {dest}: {html}");
-            assert!(!html.contains("vbscript:"), "href leaked for {dest}: {html}");
+            assert!(
+                !html.contains("javascript:"),
+                "href leaked for {dest}: {html}"
+            );
+            assert!(
+                !html.contains("data:text/html"),
+                "href leaked for {dest}: {html}"
+            );
+            assert!(
+                !html.contains("vbscript:"),
+                "href leaked for {dest}: {html}"
+            );
             assert!(!html.contains("<a "), "anchor survived for {dest}: {html}");
-            assert!(html.contains("click"), "link text must survive for {dest}: {html}");
+            assert!(
+                html.contains("click"),
+                "link text must survive for {dest}: {html}"
+            );
         }
         // Ordinary links are unaffected.
         let html = Markdown::new().to_html("[ok](https://example.com/page)");
-        assert!(html.contains("<a href=\"https://example.com/page\">ok</a>"), "{html}");
+        assert!(
+            html.contains("<a href=\"https://example.com/page\">ok</a>"),
+            "{html}"
+        );
     }
 
     proptest! {

@@ -172,11 +172,7 @@ impl SslCertificate {
     /// Fetch and parse the certificate for `host` on `port`.
     pub fn for_host_port(host: &str, port: u16) -> Result<Certificate, SslCertificateError> {
         let mut roots = rustls::RootCertStore::empty();
-        roots.extend(
-            webpki_roots::TLS_SERVER_ROOTS
-                .iter()
-                .cloned(),
-        );
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         // Pin the crypto provider explicitly: the workspace may compile
         // rustls with both aws-lc-rs and ring (feature unification across
         // crates), in which case CryptoProvider::get_default() panics
@@ -203,15 +199,12 @@ impl SslCertificate {
         sock.set_write_timeout(Some(Duration::from_secs(10))).ok();
         // Complete the handshake; the TLS alert on failure is surfaced
         // as an I/O error, which we translate.
-        conn.complete_io(&mut sock).map_err(|e| {
-            SslCertificateError::HandshakeFailed(host.to_string(), e.to_string())
-        })?;
+        conn.complete_io(&mut sock)
+            .map_err(|e| SslCertificateError::HandshakeFailed(host.to_string(), e.to_string()))?;
         let certs = conn
             .peer_certificates()
             .ok_or(SslCertificateError::NoCertificates)?;
-        let leaf = certs
-            .first()
-            .ok_or(SslCertificateError::NoCertificates)?;
+        let leaf = certs.first().ok_or(SslCertificateError::NoCertificates)?;
         let cert = Certificate::from_der(leaf.as_ref())?;
         // Best-effort clean shutdown; ignore errors.
         conn.send_close_notify();
@@ -227,10 +220,7 @@ mod tests {
     /// Generate a self-signed cert with the openssl CLI and return its
     /// DER bytes. Skipped (test passes vacuously) if openssl is missing.
     fn self_signed_der() -> Option<Vec<u8>> {
-        let dir = std::env::temp_dir().join(format!(
-            "rupirate-ssl-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("rupirate-ssl-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).ok()?;
         let key = dir.join("key.pem");
@@ -335,10 +325,7 @@ mod tests {
     fn unreachable_host_reports_connection_failed() {
         // 127.0.0.1:1 refuses connections.
         let err = SslCertificate::for_host_port("127.0.0.1", 1).unwrap_err();
-        assert!(matches!(
-            err,
-            SslCertificateError::ConnectionFailed { .. }
-        ));
+        assert!(matches!(err, SslCertificateError::ConnectionFailed { .. }));
     }
 
     /// Live network test: fetch a real certificate. Ignored by default

@@ -33,10 +33,7 @@ impl LoginContext {
     pub fn from_request(request: &Request) -> Self {
         Self {
             ip: request.ip(),
-            user_agent: request
-                .header("user-agent")
-                .unwrap_or("")
-                .to_string(),
+            user_agent: request.header("user-agent").unwrap_or("").to_string(),
             at: SystemTime::now(),
         }
     }
@@ -81,6 +78,8 @@ pub fn parse_device(user_agent: &str) -> String {
         "Chrome"
     } else if ua.contains("firefox/") {
         "Firefox"
+    } else if ua.contains("safari/") && ua.contains("version/") {
+        "Safari"
     } else if ua.contains("safari/") {
         "Safari"
     } else {
@@ -129,18 +128,11 @@ pub enum Verdict {
     /// A device + network this user has used before.
     Known,
     /// A device this user has never used.
-    NewDevice {
-        device: String,
-    },
+    NewDevice { device: String },
     /// A network this user has never used.
-    NewLocation {
-        network: String,
-    },
+    NewLocation { network: String },
     /// Both a new device and a new network.
-    NewDeviceAndLocation {
-        device: String,
-        network: String,
-    },
+    NewDeviceAndLocation { device: String, network: String },
 }
 
 impl Verdict {
@@ -222,7 +214,10 @@ impl LoginStore for InMemoryLoginStore {
     }
 
     fn forget_user(&self, user_id: &str) {
-        self.records.write().unwrap_or_else(|e| e.into_inner()).remove(user_id);
+        self.records
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(user_id);
     }
 }
 
@@ -351,7 +346,8 @@ mod tests {
     }
 
     const CHROME_MAC: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
-    const FIREFOX_WIN: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0";
+    const FIREFOX_WIN: &str =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0";
 
     #[test]
     fn first_login_is_the_baseline() {

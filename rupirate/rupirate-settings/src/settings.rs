@@ -161,8 +161,9 @@ impl Settings {
     /// a database error.
     pub async fn set<T: Serialize>(&self, key: &str, value: T) -> laravel::Result<()> {
         validate_key(key)?;
-        let value = serde_json::to_value(value)
-            .map_err(|error| laravel::Error::msg(format!("setting `{key}` can't be stored as JSON: {error}")))?;
+        let value = serde_json::to_value(value).map_err(|error| {
+            laravel::Error::msg(format!("setting `{key}` can't be stored as JSON: {error}"))
+        })?;
         self.store.set(key, &value).await?;
         if self.cache_enabled {
             let mut cache = self.cache.write().unwrap_or_else(|e| e.into_inner());
@@ -292,7 +293,16 @@ mod tests {
         for key in ["site.name", "a", "mail.from-address", "x_y.z-1"] {
             assert!(validate_key(key).is_ok(), "{key}");
         }
-        for key in ["", ".", "site.", ".site", "site..name", "site name", "site/name", "sité"] {
+        for key in [
+            "",
+            ".",
+            "site.",
+            ".site",
+            "site..name",
+            "site name",
+            "site/name",
+            "sité",
+        ] {
             assert!(validate_key(key).is_err(), "{key}");
         }
     }
@@ -305,7 +315,10 @@ mod tests {
         settings.set("site.open", true).await.unwrap();
         settings.set("site.tags", vec!["a", "b"]).await.unwrap();
 
-        assert_eq!(settings.get::<String>("site.name").await.unwrap(), Some("Acme".to_owned()));
+        assert_eq!(
+            settings.get::<String>("site.name").await.unwrap(),
+            Some("Acme".to_owned())
+        );
         assert_eq!(settings.get::<i64>("site.users").await.unwrap(), Some(42));
         assert_eq!(settings.get::<bool>("site.open").await.unwrap(), Some(true));
         assert_eq!(
@@ -313,7 +326,13 @@ mod tests {
             Some(vec!["a".to_owned(), "b".to_owned()])
         );
         assert_eq!(settings.get::<String>("missing").await.unwrap(), None);
-        assert_eq!(settings.get_or("missing", "fallback".to_owned()).await.unwrap(), "fallback");
+        assert_eq!(
+            settings
+                .get_or("missing", "fallback".to_owned())
+                .await
+                .unwrap(),
+            "fallback"
+        );
     }
 
     #[tokio::test]
@@ -347,9 +366,15 @@ mod tests {
         settings.set("k", "v1").await.unwrap();
         assert_eq!(settings.all().await.unwrap().len(), 1);
         settings.set("k", "v2").await.unwrap();
-        assert_eq!(settings.get::<String>("k").await.unwrap(), Some("v2".to_owned()));
+        assert_eq!(
+            settings.get::<String>("k").await.unwrap(),
+            Some("v2".to_owned())
+        );
         settings.clear_cache();
-        assert_eq!(settings.get::<String>("k").await.unwrap(), Some("v2".to_owned()));
+        assert_eq!(
+            settings.get::<String>("k").await.unwrap(),
+            Some("v2".to_owned())
+        );
     }
 
     #[tokio::test]

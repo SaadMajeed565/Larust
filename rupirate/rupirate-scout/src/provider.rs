@@ -27,22 +27,28 @@ impl ServiceProvider for ScoutServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.singleton(|app| async move { Scout::from_config(app.config().section::<ScoutConfig>()) });
+        app.singleton(
+            |app| async move { Scout::from_config(app.config().section::<ScoutConfig>()) },
+        );
 
         // The one driver the framework doesn't ship. The factory prefers the
         // settings the app passed with `EngineConfig::custom("algolia")` and
         // falls back to the scout config.
-        app.search().extend("algolia", |app, definition| async move {
-            let settings = definition.settings::<AlgoliaSettings>().ok();
-            let (app_id, api_key) = match settings {
-                Some(settings) => (settings.app_id.clone(), settings.api_key.clone()),
-                None => {
-                    let config = app.config().section::<ScoutConfig>();
-                    (config.algolia_app_id.clone(), config.algolia_api_key.clone())
-                }
-            };
-            Ok(AlgoliaFrameworkEngine::new(app_id, api_key))
-        });
+        app.search()
+            .extend("algolia", |app, definition| async move {
+                let settings = definition.settings::<AlgoliaSettings>().ok();
+                let (app_id, api_key) = match settings {
+                    Some(settings) => (settings.app_id.clone(), settings.api_key.clone()),
+                    None => {
+                        let config = app.config().section::<ScoutConfig>();
+                        (
+                            config.algolia_app_id.clone(),
+                            config.algolia_api_key.clone(),
+                        )
+                    }
+                };
+                Ok(AlgoliaFrameworkEngine::new(app_id, api_key))
+            });
 
         // Discovers the `#[command]` functions in this crate.
         app.discover(env!("CARGO_CRATE_NAME"));

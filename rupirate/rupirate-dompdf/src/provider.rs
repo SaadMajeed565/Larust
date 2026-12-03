@@ -2,8 +2,8 @@ use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 
-use crate::Dompdf;
 use crate::config::DompdfConfig;
+use crate::Dompdf;
 
 /// Entry point for the dompdf package.
 ///

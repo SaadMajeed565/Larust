@@ -189,9 +189,7 @@ impl Dumper for MysqlDumper {
             cmd.env("MYSQL_PWD", password);
         }
         let output = cmd.output().map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => {
-                DbDumperError::BinaryNotFound(self.binary.clone())
-            }
+            std::io::ErrorKind::NotFound => DbDumperError::BinaryNotFound(self.binary.clone()),
             _ => DbDumperError::Io(e),
         })?;
         if !output.status.success() {
@@ -321,9 +319,7 @@ impl Dumper for PostgresDumper {
             cmd.env("PGPASSWORD", password);
         }
         let output = cmd.output().map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => {
-                DbDumperError::BinaryNotFound(self.binary.clone())
-            }
+            std::io::ErrorKind::NotFound => DbDumperError::BinaryNotFound(self.binary.clone()),
             _ => DbDumperError::Io(e),
         })?;
         if !output.status.success() {
@@ -425,7 +421,11 @@ mod tests {
         let cmd = SqliteDumper::new("/tmp/test.db").command_line();
         assert_eq!(
             cmd,
-            vec!["sqlite3".to_string(), "/tmp/test.db".to_string(), ".dump".to_string()]
+            vec![
+                "sqlite3".to_string(),
+                "/tmp/test.db".to_string(),
+                ".dump".to_string()
+            ]
         );
     }
 
@@ -447,10 +447,8 @@ mod tests {
     fn sqlite_dump_of_a_real_database() {
         // sqlite3 is installed on this machine; build a small database
         // and dump it for real.
-        let dir = std::env::temp_dir().join(format!(
-            "rupirate-db-dumper-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("rupirate-db-dumper-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("test.db");

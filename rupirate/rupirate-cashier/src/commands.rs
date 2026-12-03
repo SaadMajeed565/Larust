@@ -15,7 +15,10 @@ pub async fn info(
 ) -> laravel::Result<()> {
     console.line(format!("Currency: {}", cashier.currency()));
     console.line(format!("Stripe key set: {}", cashier.configured()));
-    console.line(format!("Webhook secret set: {}", !config.webhook_secret.is_empty()));
+    console.line(format!(
+        "Webhook secret set: {}",
+        !config.webhook_secret.is_empty()
+    ));
     console.line(format!("Webhook tolerance: {}s", config.webhook_tolerance));
     console.line("Webhook endpoint: POST /stripe/webhook");
     Ok(())

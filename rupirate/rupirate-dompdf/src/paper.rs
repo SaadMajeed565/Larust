@@ -99,14 +99,8 @@ mod tests {
 
     #[test]
     fn landscape_swaps_dimensions() {
-        assert_eq!(
-            Orientation::Landscape.apply(210.0, 297.0),
-            (297.0, 210.0)
-        );
-        assert_eq!(
-            Orientation::Portrait.apply(210.0, 297.0),
-            (210.0, 297.0)
-        );
+        assert_eq!(Orientation::Landscape.apply(210.0, 297.0), (297.0, 210.0));
+        assert_eq!(Orientation::Portrait.apply(210.0, 297.0), (210.0, 297.0));
         assert_eq!(Orientation::from_name("LANDSCAPE"), Orientation::Landscape);
         assert_eq!(Orientation::from_name("sideways"), Orientation::Portrait);
     }

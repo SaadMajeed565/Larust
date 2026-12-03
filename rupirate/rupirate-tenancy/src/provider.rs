@@ -2,8 +2,8 @@ use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 
-use crate::Tenancy;
 use crate::config::TenancyConfig;
+use crate::Tenancy;
 
 /// Entry point for the tenancy package.
 ///
@@ -29,7 +29,9 @@ impl ServiceProvider for TenancyServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            Ok(Tenancy::new(app.config().section::<TenancyConfig>().clone()))
+            Ok(Tenancy::new(
+                app.config().section::<TenancyConfig>().clone(),
+            ))
         });
 
         app.commands().add::<crate::commands::CreateTenant>();

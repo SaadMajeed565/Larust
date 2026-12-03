@@ -22,9 +22,7 @@ impl ServiceProvider for BackupServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.singleton(|app| async move {
-            Ok(Backup::new(app.config().section::<BackupConfig>()))
-        });
+        app.singleton(|app| async move { Ok(Backup::new(app.config().section::<BackupConfig>())) });
 
         // Discovers the `#[command]` functions in this crate.
         app.discover(env!("CARGO_CRATE_NAME"));

@@ -62,9 +62,7 @@ impl SendDigest {
             md.push_str(&format!("- [{}](/blog/{})\n", post.title, post.slug));
         }
         let html = to_html(&md);
-        mail::to(&user.email)
-            .send(DigestMail { html })
-            .await?;
+        mail::to(&user.email).send(DigestMail { html }).await?;
         Ok(())
     }
 }

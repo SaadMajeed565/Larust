@@ -25,7 +25,10 @@ impl Mailable for OrderMail {
         Ok(Message::new()
             .subject("Your order shipped")
             .text(format!("Hi {}, your order shipped!", self.name))
-            .with(MailcoachOptions { mail_name: Some("order-shipped".into()), ..Default::default() }))
+            .with(MailcoachOptions {
+                mail_name: Some("order-shipped".into()),
+                ..Default::default()
+            }))
     }
 }
 
@@ -38,7 +41,9 @@ async fn send_goes_to_mailcoach_api(_app: Application) {
 
     mail::mailer("mailcoach")
         .to("john@example.com")
-        .send(OrderMail { name: "John".into() })
+        .send(OrderMail {
+            name: "John".into(),
+        })
         .await
         .unwrap();
 
@@ -61,7 +66,9 @@ async fn failed_connection_surfaces_as_error(_app: Application) {
 
     let err = mail::mailer("mailcoach")
         .to("john@example.com")
-        .send(OrderMail { name: "John".into() })
+        .send(OrderMail {
+            name: "John".into(),
+        })
         .await
         .unwrap_err();
     assert!(!err.to_string().is_empty());

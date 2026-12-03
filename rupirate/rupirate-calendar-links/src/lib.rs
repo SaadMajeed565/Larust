@@ -188,10 +188,7 @@ impl Event {
             )
         };
         let stamp = Utc::now().format("%Y%m%dT%H%M%SZ");
-        let uid = format!(
-            "{}@rupirate-calendar-links",
-            start.format("%Y%m%dT%H%M%S")
-        );
+        let uid = format!("{}@rupirate-calendar-links", start.format("%Y%m%dT%H%M%S"));
         let dtstart = if date_only {
             format!("DTSTART;VALUE=DATE:{start_s}")
         } else {
@@ -249,9 +246,7 @@ mod tests {
     #[test]
     fn google_link_contains_title_and_dates() {
         let url = event().google().unwrap();
-        assert!(url.starts_with(
-            "https://calendar.google.com/calendar/render?action=TEMPLATE"
-        ));
+        assert!(url.starts_with("https://calendar.google.com/calendar/render?action=TEMPLATE"));
         assert!(url.contains("text=Team%20lunch"));
         assert!(url.contains("dates=20261210T120000Z%2F20261210T130000Z"));
         assert!(url.contains("details=Weekly%20team%20lunch"));

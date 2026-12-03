@@ -58,7 +58,10 @@ async fn create_and_fetch_subscriber(app: Application) {
 
     let mailcoach = app.resolve::<Mailcoach>().await;
     let subscriber = mailcoach
-        .create_subscriber("list-1", json!({ "email": "john@example.com", "first_name": "John" }))
+        .create_subscriber(
+            "list-1",
+            json!({ "email": "john@example.com", "first_name": "John" }),
+        )
         .await
         .unwrap();
     assert_eq!(subscriber.email, "john@example.com");
@@ -96,7 +99,10 @@ async fn campaign_lifecycle(app: Application) {
     assert_eq!(campaign.status.as_deref(), Some("draft"));
 
     // Test-send and send both complete without error against the fake.
-    mailcoach.send_test_campaign("camp-1", "john@example.com").await.unwrap();
+    mailcoach
+        .send_test_campaign("camp-1", "john@example.com")
+        .await
+        .unwrap();
     mailcoach.send_campaign("camp-1").await.unwrap();
 }
 

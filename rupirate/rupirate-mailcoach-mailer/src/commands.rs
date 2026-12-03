@@ -15,7 +15,10 @@ impl Mailable for TestMail {
 /// Send a test mail through Mailcoach to the given address.
 #[laravel::console::command("mailcoach-mailer:send-test")]
 pub async fn send_test(console: &mut Console, to: String) -> laravel::Result<()> {
-    mail::mailer("mailcoach").to(to.as_str()).send(TestMail).await?;
-    console.line(format!("Test mail sent to {to} through Mailcoach."));
+    mail::mailer("mailcoach")
+        .to(to.as_str())
+        .send(TestMail)
+        .await?;
+    console.line(&format!("Test mail sent to {to} through Mailcoach."));
     Ok(())
 }

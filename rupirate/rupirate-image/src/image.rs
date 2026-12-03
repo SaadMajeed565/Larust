@@ -119,8 +119,8 @@ impl Image {
     pub fn cover(mut self, width: u32, height: u32) -> Self {
         let (width, height) = (width.max(1), height.max(1));
         let (current_width, current_height) = self.dimensions();
-        let scale = (width as f32 / current_width as f32)
-            .max(height as f32 / current_height as f32);
+        let scale =
+            (width as f32 / current_width as f32).max(height as f32 / current_height as f32);
         let scaled_width = (current_width as f32 * scale).ceil() as u32;
         let scaled_height = (current_height as f32 * scale).ceil() as u32;
         let resized = self

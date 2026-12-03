@@ -1,5 +1,5 @@
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
+use laravel::Application;
 use rupirate_pdf::{PdfConfig, PdfRenderer, PdfServiceProvider};
 
 /// Minimal test application: testing env + the pdf provider.
@@ -33,10 +33,7 @@ async fn pdf_builder_keeps_renderer_defaults(app: Application) {
     let renderer = app.resolve::<PdfRenderer>().await;
     let pdf = renderer.html("<h1>Hi</h1>").paper_size("A4");
     assert!(pdf.unsupported_options().is_empty());
-    let args = pdf.command_args(
-        std::path::Path::new("/tmp/out.pdf"),
-        "file:///tmp/in.html",
-    );
+    let args = pdf.command_args(std::path::Path::new("/tmp/out.pdf"), "file:///tmp/in.html");
     assert!(args.contains(&"--print-to-pdf=/tmp/out.pdf".to_string()));
 }
 

@@ -109,9 +109,9 @@ impl Rule {
                 Value::String(text) if text.chars().count() < *min => Some(format!(
                     "The {field} field must be at least {min} characters."
                 )),
-                Value::Array(items) if items.len() < *min => Some(format!(
-                    "The {field} field must have at least {min} items."
-                )),
+                Value::Array(items) if items.len() < *min => {
+                    Some(format!("The {field} field must have at least {min} items."))
+                }
                 _ => None,
             },
             Rule::MaxLength(max) => match value {
@@ -142,9 +142,7 @@ impl Rule {
                 _ => None,
             },
             Rule::Url => match value.as_str() {
-                Some(text)
-                    if !(text.starts_with("http://") || text.starts_with("https://")) =>
-                {
+                Some(text) if !(text.starts_with("http://") || text.starts_with("https://")) => {
                     Some(format!("The {field} field must be a valid URL."))
                 }
                 _ => None,
@@ -164,9 +162,9 @@ impl Rule {
                 }
             }
             Rule::StartsWith(prefix) => match value.as_str() {
-                Some(text) if !text.starts_with(prefix.as_str()) => Some(format!(
-                    "The {field} field must start with {prefix}."
-                )),
+                Some(text) if !text.starts_with(prefix.as_str()) => {
+                    Some(format!("The {field} field must start with {prefix}."))
+                }
                 _ => None,
             },
             Rule::EndsWith(suffix) => match value.as_str() {
@@ -177,9 +175,9 @@ impl Rule {
             },
             Rule::Regex(pattern) => match regex::Regex::new(pattern) {
                 Ok(regex) => match value.as_str() {
-                    Some(text) if !regex.is_match(text) => Some(format!(
-                        "The {field} field format is invalid."
-                    )),
+                    Some(text) if !regex.is_match(text) => {
+                        Some(format!("The {field} field format is invalid."))
+                    }
                     _ => None,
                 },
                 Err(_) => Some(format!(
@@ -247,7 +245,8 @@ impl Rules {
         field: impl Into<String>,
         rules: impl IntoIterator<Item = Rule>,
     ) -> Self {
-        self.fields.insert(field.into(), rules.into_iter().collect());
+        self.fields
+            .insert(field.into(), rules.into_iter().collect());
         self
     }
 
@@ -293,7 +292,8 @@ impl ValidationErrors {
     }
 
     pub fn first(&self, field: &str) -> Option<&str> {
-        self.get(field).and_then(|messages| messages.first().map(String::as_str))
+        self.get(field)
+            .and_then(|messages| messages.first().map(String::as_str))
     }
 
     pub fn fields(&self) -> impl Iterator<Item = (&String, &Vec<String>)> {
@@ -416,7 +416,10 @@ mod tests {
     #[test]
     fn string_length_and_number_bounds() {
         let rules = Rules::new()
-            .field("name", [Rule::String, Rule::MinLength(2), Rule::MaxLength(3)])
+            .field(
+                "name",
+                [Rule::String, Rule::MinLength(2), Rule::MaxLength(3)],
+            )
             .field("age", [Rule::Integer, Rule::Min(0.0), Rule::Max(150.0)]);
         assert!(validate(json!({"name": "Si", "age": 30}), &rules).is_ok());
         let errors = validate(json!({"name": "S", "age": 200}), &rules).unwrap_err();
@@ -478,6 +481,8 @@ mod tests {
         .unwrap_err();
         assert_eq!(errors.first("name"), Some("The name field is required."));
         assert_eq!(errors.messages().len(), 2);
-        assert!(errors.to_string().contains("name: The name field is required."));
+        assert!(errors
+            .to_string()
+            .contains("name: The name field is required."));
     }
 }

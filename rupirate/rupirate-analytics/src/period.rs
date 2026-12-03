@@ -11,7 +11,10 @@ pub struct AnalyticsPeriod {
 
 impl AnalyticsPeriod {
     pub fn new(start_date: impl Into<String>, end_date: impl Into<String>) -> Self {
-        Self { start_date: start_date.into(), end_date: end_date.into() }
+        Self {
+            start_date: start_date.into(),
+            end_date: end_date.into(),
+        }
     }
 
     /// The last `days` days, ending today.

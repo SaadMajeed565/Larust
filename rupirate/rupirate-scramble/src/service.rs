@@ -7,12 +7,12 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use laravel::Application;
 use laravel::routing::RouteTable;
+use laravel::Application;
 
 use crate::config::ScrambleConfig;
 use crate::document::{OpenApi, Operation};
-use crate::generator::{DocumentedRoute, generate};
+use crate::generator::{generate, DocumentedRoute};
 
 /// The scramble service, registered as a singleton by the provider.
 ///

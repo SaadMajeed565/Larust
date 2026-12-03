@@ -53,8 +53,7 @@ pub async fn login(
         .attempt(&form.email, &form.password)
         .remember(form.remember)
         .await?;
-    let verdict =
-        suspicious.check_and_record(&user.id.to_string(), &LoginContext::from_request(&request));
+    let verdict = suspicious.check_and_record(&user.id.to_string(), &LoginContext::from_request(&request));
     if verdict.is_suspicious() {
         info!(user_id = user.id, reason = verdict.reason(), "suspicious login");
     }
@@ -69,9 +68,7 @@ pub async fn register(auth: Auth<User>, Valid(input): Valid<Register>) -> larave
     .await?;
     auth.login(&user).await?;
     // Start the onboarding workflow (welcome mail now, tips after 3 days).
-    crate::workflows::OnboardUser { user_id: user.id }
-        .start()
-        .await?;
+    crate::workflows::OnboardUser { user_id: user.id }.start().await?;
     Ok(Redirect::to("/dashboard"))
 }
 
@@ -82,26 +79,18 @@ pub async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
 
 /// Redirect to the OAuth provider (framework social flow). `social::redirect`
 /// is a plain function, not a handler, so it needs this wrapper.
-pub async fn social_redirect(
-    Params(provider): Params<Provider>,
-) -> laravel::Result<Redirect> {
+pub async fn social_redirect(Params(provider): Params<Provider>) -> laravel::Result<Redirect> {
     social::redirect(provider)
 }
 
 /// Social login callback (framework flow): find-or-create by provider id,
 /// link by verified email, log in. The mock provider is at
 /// /login/mock/redirect -> mock OAuth server -> /login/mock/callback.
-pub async fn social_callback(
-    Params(provider): Params<Provider>,
-    auth: Auth<User>,
-) -> laravel::Result<Redirect> {
+pub async fn social_callback(Params(provider): Params<Provider>, auth: Auth<User>) -> laravel::Result<Redirect> {
     let profile = social::user(provider).await?;
 
-    if let Some(user) = User::first_where(
-        User::provider.eq(profile.provider.as_str())
-            & User::provider_id.eq(&profile.id),
-    )
-    .await?
+    if let Some(user) =
+        User::first_where(User::provider.eq(profile.provider.as_str()) & User::provider_id.eq(&profile.id)).await?
     {
         auth.login(&user).await?;
         return Ok(Redirect::to("/dashboard"));
@@ -113,7 +102,11 @@ pub async fn social_callback(
 
     if let Some(mut user) = User::first_where(User::email.eq(email)).await? {
         if user.provider.is_none() {
-            update!(user { provider: profile.provider.as_str(), provider_id: &profile.id }).await?;
+            update!(user {
+                provider: profile.provider.as_str(),
+                provider_id: &profile.id
+            })
+            .await?;
         }
         auth.login(&user).await?;
         return Ok(Redirect::to("/dashboard"));

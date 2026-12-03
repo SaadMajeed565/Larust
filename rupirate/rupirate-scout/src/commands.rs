@@ -14,7 +14,10 @@ pub async fn flush(
     scout: Inject<Scout>,
 ) -> laravel::Result<()> {
     scout.flush(&index).await?;
-    console.line(format!("Flushed the `{index}` index on the {} engine.", scout.driver()));
+    console.line(format!(
+        "Flushed the `{index}` index on the {} engine.",
+        scout.driver()
+    ));
     Ok(())
 }
 

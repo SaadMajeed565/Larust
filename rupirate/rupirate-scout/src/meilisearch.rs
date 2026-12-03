@@ -9,7 +9,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use laravel::http::client::{self, PendingRequest};
-use serde_json::{Map, Value as Json, json};
+use serde_json::{json, Map, Value as Json};
 
 use crate::engine::{Document, Engine, Filter, Hit, Operator, Results, Sort};
 use crate::http::{found, segment, successful};
@@ -68,7 +68,10 @@ impl Engine for MeilisearchEngine {
             if documents.is_empty() {
                 return Ok(());
             }
-            let documents: Vec<Json> = documents.iter().map(|document| document.to_json("objectID")).collect();
+            let documents: Vec<Json> = documents
+                .iter()
+                .map(|document| document.to_json("objectID"))
+                .collect();
             let request = client::post(self.index_url(index, "/documents"))
                 .query([("primaryKey", "objectID")])
                 .json(documents);
@@ -112,7 +115,13 @@ impl Engine for MeilisearchEngine {
             if !sort.is_empty() {
                 let sort: Vec<String> = sort
                     .iter()
-                    .map(|sort| format!("{}:{}", sort.field, if sort.descending { "desc" } else { "asc" }))
+                    .map(|sort| {
+                        format!(
+                            "{}:{}",
+                            sort.field,
+                            if sort.descending { "desc" } else { "asc" }
+                        )
+                    })
                     .collect();
                 body.insert("sort".into(), json!(sort));
             }
@@ -151,7 +160,10 @@ impl Engine for MeilisearchEngine {
         })
     }
 
-    fn flush<'a>(&'a self, index: &'a str) -> Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + 'a>> {
+    fn flush<'a>(
+        &'a self,
+        index: &'a str,
+    ) -> Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             let request = client::delete(self.index_url(index, "/documents"));
             found(self.request(request).send().await)?;
@@ -178,7 +190,10 @@ pub fn expression(filters: &[Filter]) -> String {
                 Operator::NotIn => "NOT IN",
             };
             let value = match &filter.value {
-                Json::Array(values) => format!("[{}]", values.iter().map(value).collect::<Vec<_>>().join(", ")),
+                Json::Array(values) => format!(
+                    "[{}]",
+                    values.iter().map(value).collect::<Vec<_>>().join(", ")
+                ),
                 other => value(other),
             };
             format!("{} {symbol} {value}", filter.field)

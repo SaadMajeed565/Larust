@@ -226,7 +226,10 @@ mod tests {
     fn default_font_is_injected_after_head() {
         let mut cfg = config();
         cfg.default_font = "Noto Sans".to_owned();
-        let document = Document::new(cfg, "<html><head><title>t</title></head><body>Hi</body></html>".to_owned());
+        let document = Document::new(
+            cfg,
+            "<html><head><title>t</title></head><body>Hi</body></html>".to_owned(),
+        );
         let out = document.apply_default_font(&document.html);
         assert!(out.contains("<head><style>body { font-family: 'Noto Sans'; }</style>"));
     }

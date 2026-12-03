@@ -57,8 +57,8 @@ async fn renders_html_to_pdf(app: Application) {
 #[laravel::test(app = create)]
 async fn long_document_renders_multiple_pages(app: Application) {
     let pdf = app.resolve::<Dompdf>().await;
-    let body = "<p>One more line of the long report, with enough words to fill the page.</p>"
-        .repeat(200);
+    let body =
+        "<p>One more line of the long report, with enough words to fill the page.</p>".repeat(200);
     let mut pdf = pdf.load_html(document(&body));
     let bytes = pdf.render().unwrap();
     assert!(
@@ -106,7 +106,10 @@ async fn renders_view_to_pdf(app: Application) {
         name: "Acme Corp".to_owned(),
         total: "$42.00".to_owned(),
     };
-    let html = laravel::view("invoice", &data).render().unwrap().into_string();
+    let html = laravel::view("invoice", &data)
+        .render()
+        .unwrap()
+        .into_string();
     assert!(html.contains("Acme Corp"), "the view renders its data");
     assert!(html.contains("$42.00"));
 
@@ -123,7 +126,12 @@ async fn download_and_stream_set_headers(app: Application) {
 
     let download = pdf.download("invoice.pdf").unwrap();
     assert_eq!(
-        download.headers().get("content-type").unwrap().to_str().unwrap(),
+        download
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap(),
         "application/pdf"
     );
     assert_eq!(
@@ -172,4 +180,3 @@ async fn config_defaults(app: Application) {
     assert_eq!(config.orientation, "portrait");
     assert!(config.font_embedding);
 }
-

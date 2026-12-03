@@ -31,14 +31,15 @@ impl ServiceProvider for MailcoachMailerServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.mail().extend("mailcoach", |app, _definition| async move {
-            let config = app.config().section::<MailcoachMailerConfig>();
-            Ok(MailcoachTransport::new(
-                config.domain.clone(),
-                config.token.clone(),
-                config.api_base_url.clone(),
-            ))
-        });
+        app.mail()
+            .extend("mailcoach", |app, _definition| async move {
+                let config = app.config().section::<MailcoachMailerConfig>();
+                Ok(MailcoachTransport::new(
+                    config.domain.clone(),
+                    config.token.clone(),
+                    config.api_base_url.clone(),
+                ))
+            });
 
         // Discovers the `#[command]` functions in this crate.
         app.discover(env!("CARGO_CRATE_NAME"));

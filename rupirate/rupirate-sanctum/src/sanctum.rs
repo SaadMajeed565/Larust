@@ -8,8 +8,8 @@
 
 use rand::distr::Alphanumeric;
 use rand::Rng;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -77,9 +77,9 @@ impl Sanctum {
         let secret = generate_secret();
         let expires_at = match expires_at {
             Some(at) => Some(at),
-            None if self.config.expiration_minutes > 0 => Some(
-                Timestamp::now() + (self.config.expiration_minutes as i64).minutes(),
-            ),
+            None if self.config.expiration_minutes > 0 => {
+                Some(Timestamp::now() + (self.config.expiration_minutes as i64).minutes())
+            }
             None => None,
         };
         let token = create!(PersonalAccessToken {
@@ -118,7 +118,10 @@ impl Sanctum {
         if !verify_hash(&token.token, secret) || token.is_expired() {
             return Ok(None);
         }
-        let _ = update!(token { last_used_at: Timestamp::now() }).await;
+        let _ = update!(token {
+            last_used_at: Timestamp::now()
+        })
+        .await;
         Ok(Some(token))
     }
 
@@ -132,8 +135,7 @@ impl Sanctum {
     pub async fn revoke_all_for<U: Authenticatable>(&self, user: &U) -> laravel::Result<u64> {
         PersonalAccessToken::query()
             .filter(
-                PersonalAccessToken::tokenable_type
-                    .eq(std::any::type_name::<U>().to_owned())
+                PersonalAccessToken::tokenable_type.eq(std::any::type_name::<U>().to_owned())
                     & PersonalAccessToken::tokenable_id.eq(id_string(&user.auth_id())),
             )
             .delete()

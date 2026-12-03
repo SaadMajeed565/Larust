@@ -38,15 +38,30 @@ pub struct CheckResult {
 
 impl CheckResult {
     pub fn ok(name: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { name: name.into(), status: HealthStatus::Ok, message: message.into(), details: serde_json::Value::Null }
+        Self {
+            name: name.into(),
+            status: HealthStatus::Ok,
+            message: message.into(),
+            details: serde_json::Value::Null,
+        }
     }
 
     pub fn warning(name: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { name: name.into(), status: HealthStatus::Warning, message: message.into(), details: serde_json::Value::Null }
+        Self {
+            name: name.into(),
+            status: HealthStatus::Warning,
+            message: message.into(),
+            details: serde_json::Value::Null,
+        }
     }
 
     pub fn failed(name: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { name: name.into(), status: HealthStatus::Failed, message: message.into(), details: serde_json::Value::Null }
+        Self {
+            name: name.into(),
+            status: HealthStatus::Failed,
+            message: message.into(),
+            details: serde_json::Value::Null,
+        }
     }
 
     pub fn with_details(mut self, details: serde_json::Value) -> Self {
@@ -74,7 +89,10 @@ impl Check for DatabaseCheck {
         Box::pin(async move {
             match db::query!("SELECT 1").scalar::<i64>().await {
                 Ok(Some(1)) => CheckResult::ok("database", "Database connection is working."),
-                Ok(_) => CheckResult::failed("database", "Database returned an unexpected result for SELECT 1."),
+                Ok(_) => CheckResult::failed(
+                    "database",
+                    "Database returned an unexpected result for SELECT 1.",
+                ),
                 Err(e) => CheckResult::failed("database", format!("Database query failed: {e}")),
             }
         })
@@ -103,15 +121,24 @@ impl Check for WritableDirectoryCheck {
         Box::pin(async move {
             let dir = std::path::Path::new(&path);
             if !dir.is_dir() {
-                return CheckResult::failed("writable-directory", format!("Directory {path} does not exist."));
+                return CheckResult::failed(
+                    "writable-directory",
+                    format!("Directory {path} does not exist."),
+                );
             }
             let probe = dir.join(format!(".health-probe-{}", std::process::id()));
             match std::fs::write(&probe, b"health") {
                 Ok(()) => {
                     let _ = std::fs::remove_file(&probe);
-                    CheckResult::ok("writable-directory", format!("Directory {path} is writable."))
+                    CheckResult::ok(
+                        "writable-directory",
+                        format!("Directory {path} is writable."),
+                    )
                 }
-                Err(e) => CheckResult::failed("writable-directory", format!("Directory {path} is not writable: {e}")),
+                Err(e) => CheckResult::failed(
+                    "writable-directory",
+                    format!("Directory {path} is not writable: {e}"),
+                ),
             }
         })
     }
@@ -140,7 +167,10 @@ impl Check for EnvironmentCheck {
                 Ok(value) if !value.is_empty() => {
                     CheckResult::ok("environment", format!("Environment variable {var} is set."))
                 }
-                _ => CheckResult::failed("environment", format!("Environment variable {var} is not set.")),
+                _ => CheckResult::failed(
+                    "environment",
+                    format!("Environment variable {var} is not set."),
+                ),
             }
         })
     }
@@ -208,8 +238,14 @@ mod tests {
 
     #[test]
     fn worst_status() {
-        assert_eq!(HealthStatus::Ok.worst(HealthStatus::Warning), HealthStatus::Warning);
-        assert_eq!(HealthStatus::Warning.worst(HealthStatus::Failed), HealthStatus::Failed);
+        assert_eq!(
+            HealthStatus::Ok.worst(HealthStatus::Warning),
+            HealthStatus::Warning
+        );
+        assert_eq!(
+            HealthStatus::Warning.worst(HealthStatus::Failed),
+            HealthStatus::Failed
+        );
         assert_eq!(HealthStatus::Ok.worst(HealthStatus::Ok), HealthStatus::Ok);
     }
 }

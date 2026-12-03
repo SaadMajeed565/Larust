@@ -196,8 +196,10 @@ impl SimpleExcel {
                 SimpleExcelError::Csv(e)
             })?;
         for row in rows {
-            let escaped: Vec<String> =
-                row.iter().map(|cell| escape_csv_formula(cell).into_owned()).collect();
+            let escaped: Vec<String> = row
+                .iter()
+                .map(|cell| escape_csv_formula(cell).into_owned())
+                .collect();
             writer.write_record(&escaped)?;
         }
         writer.flush().map_err(|e| SimpleExcelError::Unwritable {
@@ -220,7 +222,10 @@ impl SimpleExcel {
                 other => SimpleExcelError::Xlsx(other.into()),
             })?;
         let sheet_names = workbook.sheet_names();
-        let name = sheet_names.first().cloned().unwrap_or_else(|| "Sheet1".to_string());
+        let name = sheet_names
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Sheet1".to_string());
         let range = workbook
             .worksheet_range(&name)
             .map_err(|e| SimpleExcelError::Xlsx(e.into()))?;
@@ -272,11 +277,9 @@ impl SimpleExcel {
             }
             zip.finish()?;
         }
-        std::fs::write(path, buffer.into_inner()).map_err(|e| {
-            SimpleExcelError::Unwritable {
-                path: path.display().to_string(),
-                source: e,
-            }
+        std::fs::write(path, buffer.into_inner()).map_err(|e| SimpleExcelError::Unwritable {
+            path: path.display().to_string(),
+            source: e,
         })?;
         Ok(())
     }
@@ -347,7 +350,11 @@ mod tests {
         vec![
             vec!["name".to_string(), "age".to_string(), "city".to_string()],
             vec!["Ada".to_string(), "36".to_string(), "London".to_string()],
-            vec!["Grace".to_string(), "28".to_string(), "New York".to_string()],
+            vec![
+                "Grace".to_string(),
+                "28".to_string(),
+                "New York".to_string(),
+            ],
         ]
     }
 

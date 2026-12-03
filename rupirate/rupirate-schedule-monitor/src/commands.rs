@@ -5,10 +5,7 @@ use crate::monitor::ScheduleMonitor;
 
 /// List every monitored task with its last run.
 #[laravel::console::command("schedule-monitor:list")]
-pub async fn list(
-    console: &mut Console,
-    monitor: Inject<ScheduleMonitor>,
-) -> laravel::Result<()> {
+pub async fn list(console: &mut Console, monitor: Inject<ScheduleMonitor>) -> laravel::Result<()> {
     let status = monitor.status();
     if status.is_empty() {
         console.line("No scheduled tasks have run yet.");
@@ -40,10 +37,7 @@ pub async fn list(
 
 /// Check for failing or overdue tasks; exits non-zero when any are found.
 #[laravel::console::command("schedule-monitor:check")]
-pub async fn check(
-    console: &mut Console,
-    monitor: Inject<ScheduleMonitor>,
-) -> laravel::Result<()> {
+pub async fn check(console: &mut Console, monitor: Inject<ScheduleMonitor>) -> laravel::Result<()> {
     let issues = monitor.check();
     if issues.is_empty() {
         console.success("All monitored tasks are healthy.");

@@ -156,8 +156,7 @@ impl RobotsTxt {
 
     /// The crawl delay (in seconds) for `user_agent`, if one is declared.
     pub fn crawl_delay(&self, user_agent: &str) -> Option<f64> {
-        self.groups_matching(user_agent)
-            .find_map(|g| g.crawl_delay)
+        self.groups_matching(user_agent).find_map(|g| g.crawl_delay)
     }
 
     /// All sitemap URLs declared in the document.

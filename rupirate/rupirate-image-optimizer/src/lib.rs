@@ -93,14 +93,15 @@ impl Optimizer {
         }
         let mut args = self.args.clone();
         args.push(path.display().to_string());
-        let output = Command::new(&self.binary).args(&args).output().map_err(|e| {
-            match e.kind() {
+        let output = Command::new(&self.binary)
+            .args(&args)
+            .output()
+            .map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound => {
                     ImageOptimizerError::BinaryNotFound(self.binary.display().to_string())
                 }
                 _ => ImageOptimizerError::Io(e),
-            }
-        })?;
+            })?;
         if !output.status.success() {
             return Err(ImageOptimizerError::OptimizerFailed {
                 binary: self.binary.display().to_string(),
@@ -207,9 +208,7 @@ impl OptimizerChain {
                 args: vec![],
             }],
             _ => {
-                return Err(ImageOptimizerError::UnsupportedType(
-                    path.to_path_buf(),
-                ));
+                return Err(ImageOptimizerError::UnsupportedType(path.to_path_buf()));
             }
         };
         Ok(optimizers)
@@ -217,13 +216,14 @@ impl OptimizerChain {
 
     /// Optimize the image at `path` in place. Tools that are not
     /// installed are listed in `report.skipped`; the run still succeeds.
-    pub fn optimize(&self, path: impl AsRef<Path>) -> Result<OptimizationReport, ImageOptimizerError> {
+    pub fn optimize(
+        &self,
+        path: impl AsRef<Path>,
+    ) -> Result<OptimizationReport, ImageOptimizerError> {
         let path = path.as_ref();
-        let metadata = std::fs::metadata(path).map_err(|e| {
-            ImageOptimizerError::Unreadable {
-                path: path.to_path_buf(),
-                source: e,
-            }
+        let metadata = std::fs::metadata(path).map_err(|e| ImageOptimizerError::Unreadable {
+            path: path.to_path_buf(),
+            source: e,
         })?;
         let size_before = metadata.len();
         let optimizers = self.optimizers_for(path)?;
@@ -252,11 +252,11 @@ mod tests {
 
     /// A minimal 1x1 PNG (valid, unoptimized).
     const TINY_PNG: &[u8] = &[
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
-        0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
-        0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
-        0xD7, 0x63, 0xF8, 0xFF, 0xFF, 0x3F, 0x00, 0x05, 0xFE, 0x02, 0xFE, 0xDC, 0xCC, 0x59,
-        0xE7, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8,
+        0xFF, 0xFF, 0x3F, 0x00, 0x05, 0xFE, 0x02, 0xFE, 0xDC, 0xCC, 0x59, 0xE7, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
     ];
 
     fn write_temp_png(name: &str) -> PathBuf {

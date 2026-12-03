@@ -11,7 +11,7 @@ pub async fn create_role(
     name: String,
 ) -> laravel::Result<()> {
     let role = permissions.create_role(&name, None).await?;
-    console.line(format!("Created role '{}' (id {}).", role.name, role.id));
+    console.line(&format!("Created role '{}' (id {}).", role.name, role.id));
     Ok(())
 }
 
@@ -23,13 +23,19 @@ pub async fn create_permission(
     name: String,
 ) -> laravel::Result<()> {
     let permission = permissions.create_permission(&name, None).await?;
-    console.line(format!("Created permission '{}' (id {}).", permission.name, permission.id));
+    console.line(&format!(
+        "Created permission '{}' (id {}).",
+        permission.name, permission.id
+    ));
     Ok(())
 }
 
 /// Clear the cached permissions.
 #[laravel::console::command("permission:cache-reset")]
-pub async fn cache_reset(console: &mut Console, permissions: Inject<Permissions>) -> laravel::Result<()> {
+pub async fn cache_reset(
+    console: &mut Console,
+    permissions: Inject<Permissions>,
+) -> laravel::Result<()> {
     permissions.forget_cached_permissions();
     console.line("Permission cache cleared.");
     Ok(())

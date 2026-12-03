@@ -41,7 +41,11 @@ pub struct Analytics {
 }
 
 impl Analytics {
-    pub fn new(property_id: impl Into<String>, access_token: impl Into<String>, base_url: impl Into<String>) -> Self {
+    pub fn new(
+        property_id: impl Into<String>,
+        access_token: impl Into<String>,
+        base_url: impl Into<String>,
+    ) -> Self {
         Self {
             property_id: property_id.into(),
             access_token: access_token.into(),
@@ -76,12 +80,19 @@ impl Analytics {
             .send()
             .await
             .map_err(|e| laravel::Error::msg(e.to_string()))?;
-        let response = response.ensure_successful().map_err(|e| laravel::Error::msg(e.to_string()))?;
-        response.json::<Value>().map_err(|e| laravel::Error::msg(e.to_string()))
+        let response = response
+            .ensure_successful()
+            .map_err(|e| laravel::Error::msg(e.to_string()))?;
+        response
+            .json::<Value>()
+            .map_err(|e| laravel::Error::msg(e.to_string()))
     }
 
     /// Visitors and page views per day in the period.
-    pub async fn fetch_visitors_and_page_views(&self, period: &AnalyticsPeriod) -> laravel::Result<Vec<DailyVisitors>> {
+    pub async fn fetch_visitors_and_page_views(
+        &self,
+        period: &AnalyticsPeriod,
+    ) -> laravel::Result<Vec<DailyVisitors>> {
         let body = json!({
             "dateRanges": [{ "startDate": period.start_date, "endDate": period.end_date }],
             "dimensions": [{ "name": "date" }],
@@ -92,7 +103,10 @@ impl Analytics {
     }
 
     /// Total visitors and page views in the period.
-    pub async fn fetch_total_visitors_and_page_views(&self, period: &AnalyticsPeriod) -> laravel::Result<(u64, u64)> {
+    pub async fn fetch_total_visitors_and_page_views(
+        &self,
+        period: &AnalyticsPeriod,
+    ) -> laravel::Result<(u64, u64)> {
         let daily = self.fetch_visitors_and_page_views(period).await?;
         Ok((
             daily.iter().map(|d| d.visitors).sum(),
@@ -101,7 +115,11 @@ impl Analytics {
     }
 
     /// The most visited pages in the period, most views first.
-    pub async fn fetch_most_visited_pages(&self, period: &AnalyticsPeriod, max_results: u32) -> laravel::Result<Vec<PageVisit>> {
+    pub async fn fetch_most_visited_pages(
+        &self,
+        period: &AnalyticsPeriod,
+        max_results: u32,
+    ) -> laravel::Result<Vec<PageVisit>> {
         let body = json!({
             "dateRanges": [{ "startDate": period.start_date, "endDate": period.end_date }],
             "dimensions": [{ "name": "pagePath" }, { "name": "pageTitle" }],
@@ -114,7 +132,11 @@ impl Analytics {
     }
 
     /// The top referrers in the period, most sessions first.
-    pub async fn fetch_top_referrers(&self, period: &AnalyticsPeriod, max_results: u32) -> laravel::Result<Vec<Referrer>> {
+    pub async fn fetch_top_referrers(
+        &self,
+        period: &AnalyticsPeriod,
+        max_results: u32,
+    ) -> laravel::Result<Vec<Referrer>> {
         let body = json!({
             "dateRanges": [{ "startDate": period.start_date, "endDate": period.end_date }],
             "dimensions": [{ "name": "sessionSource" }],
@@ -198,7 +220,10 @@ pub fn parse_referrers(report: &Value) -> Vec<Referrer> {
         .and_then(|r| r.as_array())
         .map(|rows| {
             rows.iter()
-                .map(|row| Referrer { source: dimension(row, 0), sessions: metric(row, 0) })
+                .map(|row| Referrer {
+                    source: dimension(row, 0),
+                    sessions: metric(row, 0),
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -224,8 +249,22 @@ mod tests {
     fn parses_daily_visitors_and_reformats_dates() {
         let rows = parse_daily_visitors(&daily_report());
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0], DailyVisitors { date: "2026-12-01".into(), visitors: 120, page_views: 340 });
-        assert_eq!(rows[1], DailyVisitors { date: "2026-12-02".into(), visitors: 98, page_views: 210 });
+        assert_eq!(
+            rows[0],
+            DailyVisitors {
+                date: "2026-12-01".into(),
+                visitors: 120,
+                page_views: 340
+            }
+        );
+        assert_eq!(
+            rows[1],
+            DailyVisitors {
+                date: "2026-12-02".into(),
+                visitors: 98,
+                page_views: 210
+            }
+        );
     }
 
     #[test]
@@ -241,12 +280,25 @@ mod tests {
             { "dimensionValues": [{ "value": "/pricing" }, { "value": "Pricing" }],
               "metricValues": [{ "value": "512" }] },
         ]}));
-        assert_eq!(pages, vec![PageVisit { path: "/pricing".into(), title: "Pricing".into(), views: 512 }]);
+        assert_eq!(
+            pages,
+            vec![PageVisit {
+                path: "/pricing".into(),
+                title: "Pricing".into(),
+                views: 512
+            }]
+        );
 
         let referrers = parse_referrers(&json!({ "rows": [
             { "dimensionValues": [{ "value": "google" }],
               "metricValues": [{ "value": "900" }] },
         ]}));
-        assert_eq!(referrers, vec![Referrer { source: "google".into(), sessions: 900 }]);
+        assert_eq!(
+            referrers,
+            vec![Referrer {
+                source: "google".into(),
+                sessions: 900
+            }]
+        );
     }
 }

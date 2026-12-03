@@ -1,5 +1,5 @@
-use laravel::Application;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
+use laravel::Application;
 use rupirate_site_search::{Document, SiteSearch, SiteSearchConfig, SiteSearchServiceProvider};
 
 /// Minimal test application: testing env + the site-search provider.

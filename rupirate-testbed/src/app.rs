@@ -18,9 +18,7 @@ use rupirate_mailcoach_mailer::MailcoachMailerServiceProvider;
 use rupirate_mailcoach_sdk::MailcoachSdkServiceProvider;
 use rupirate_markdown::MarkdownServiceProvider;
 use rupirate_medialibrary::MediaLibraryServiceProvider;
-use rupirate_missing_page_redirector::{
-    MissingPageRedirectorServiceProvider, RedirectRule, Redirector,
-};
+use rupirate_missing_page_redirector::{MissingPageRedirectorServiceProvider, RedirectRule, Redirector};
 use rupirate_og_image::OgImageServiceProvider;
 use rupirate_package_tools::PackageToolsServiceProvider;
 use rupirate_passport::PassportServiceProvider;

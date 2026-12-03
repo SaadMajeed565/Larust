@@ -22,7 +22,10 @@ pub enum HoneypotError {
     /// The time token doesn't verify, or is from the future.
     InvalidToken,
     /// Submitted faster than a human could.
-    TooFast { waited_seconds: u64, min_seconds: u64 },
+    TooFast {
+        waited_seconds: u64,
+        min_seconds: u64,
+    },
     /// The form is older than the allowed maximum age.
     Expired { age_seconds: u64, max_seconds: u64 },
 }
@@ -33,11 +36,17 @@ impl fmt::Display for HoneypotError {
             Self::Filled => write!(f, "The honeypot field was filled in."),
             Self::MissingToken => write!(f, "The honeypot time field is missing."),
             Self::InvalidToken => write!(f, "The honeypot time token is invalid."),
-            Self::TooFast { waited_seconds, min_seconds } => write!(
+            Self::TooFast {
+                waited_seconds,
+                min_seconds,
+            } => write!(
                 f,
                 "Form submitted after {waited_seconds}s, faster than the minimum {min_seconds}s."
             ),
-            Self::Expired { age_seconds, max_seconds } => write!(
+            Self::Expired {
+                age_seconds,
+                max_seconds,
+            } => write!(
                 f,
                 "Form is {age_seconds}s old, older than the maximum {max_seconds}s."
             ),
@@ -65,7 +74,10 @@ impl Honeypot {
         let secret = if config.secret.is_empty() {
             // Random per-process secret: good enough for a single server
             // that sets no secret; set HONEYPOT_SECRET in production.
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
             format!("rupirate-honeypot-{now}-{}", std::process::id()).into_bytes()
         } else {
             config.secret.clone().into_bytes()
@@ -151,7 +163,11 @@ impl Honeypot {
     }
 
     /// Validate submitted fields against an explicit time (for tests).
-    pub fn validate_at(&self, fields: &HashMap<String, String>, now: u64) -> Result<(), HoneypotError> {
+    pub fn validate_at(
+        &self,
+        fields: &HashMap<String, String>,
+        now: u64,
+    ) -> Result<(), HoneypotError> {
         if !self.enabled {
             return Ok(());
         }
@@ -171,17 +187,26 @@ impl Honeypot {
         }
         let age = now - rendered_at;
         if age < self.min_seconds {
-            return Err(HoneypotError::TooFast { waited_seconds: age, min_seconds: self.min_seconds });
+            return Err(HoneypotError::TooFast {
+                waited_seconds: age,
+                min_seconds: self.min_seconds,
+            });
         }
         if age > self.max_seconds {
-            return Err(HoneypotError::Expired { age_seconds: age, max_seconds: self.max_seconds });
+            return Err(HoneypotError::Expired {
+                age_seconds: age,
+                max_seconds: self.max_seconds,
+            });
         }
         Ok(())
     }
 }
 
 fn now_seconds() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Compare two byte strings without leaking, through timing, where they
@@ -219,14 +244,19 @@ mod tests {
     fn fields(honeypot: &Honeypot, rendered_at: u64, filled: &str) -> HashMap<String, String> {
         HashMap::from([
             ("extra_email".to_string(), filled.to_string()),
-            ("honeypot_time".to_string(), honeypot.time_token(rendered_at)),
+            (
+                "honeypot_time".to_string(),
+                honeypot.time_token(rendered_at),
+            ),
         ])
     }
 
     #[test]
     fn human_submission_passes() {
         let honeypot = honeypot();
-        assert!(honeypot.validate_at(&fields(&honeypot, 1_000_000, ""), 1_000_010).is_ok());
+        assert!(honeypot
+            .validate_at(&fields(&honeypot, 1_000_000, ""), 1_000_010)
+            .is_ok());
     }
 
     #[test]
@@ -243,20 +273,32 @@ mod tests {
         let honeypot = honeypot();
         assert_eq!(
             honeypot.validate_at(&fields(&honeypot, 1_000_000, ""), 1_000_001),
-            Err(HoneypotError::TooFast { waited_seconds: 1, min_seconds: 3 })
+            Err(HoneypotError::TooFast {
+                waited_seconds: 1,
+                min_seconds: 3
+            })
         );
     }
 
     #[test]
     fn missing_or_tampered_token_is_spam() {
         let honeypot = honeypot();
-        assert_eq!(honeypot.validate_at(&HashMap::new(), 1_000_010), Err(HoneypotError::MissingToken));
+        assert_eq!(
+            honeypot.validate_at(&HashMap::new(), 1_000_010),
+            Err(HoneypotError::MissingToken)
+        );
         let mut bad = fields(&honeypot, 1_000_000, "");
         bad.insert("honeypot_time".to_string(), "1000000.deadbeef".to_string());
-        assert_eq!(honeypot.validate_at(&bad, 1_000_010), Err(HoneypotError::InvalidToken));
+        assert_eq!(
+            honeypot.validate_at(&bad, 1_000_010),
+            Err(HoneypotError::InvalidToken)
+        );
         let mut future = fields(&honeypot, 2_000_000, "");
         future.insert("honeypot_time".to_string(), honeypot.time_token(2_000_000));
-        assert_eq!(honeypot.validate_at(&future, 1_000_010), Err(HoneypotError::InvalidToken));
+        assert_eq!(
+            honeypot.validate_at(&future, 1_000_010),
+            Err(HoneypotError::InvalidToken)
+        );
     }
 
     #[test]
@@ -264,7 +306,10 @@ mod tests {
         let honeypot = honeypot();
         assert_eq!(
             honeypot.validate_at(&fields(&honeypot, 1_000_000, ""), 1_000_000 + 7201),
-            Err(HoneypotError::Expired { age_seconds: 7201, max_seconds: 7200 })
+            Err(HoneypotError::Expired {
+                age_seconds: 7201,
+                max_seconds: 7200
+            })
         );
     }
 
@@ -279,9 +324,16 @@ mod tests {
             secret: "test-secret".to_string(),
         };
         let honeypot = Honeypot::new(&config);
-        assert!(honeypot.validate_at(&HashMap::from([("extra_email".to_string(), "bot".to_string())]), 0).is_ok());
+        assert!(honeypot
+            .validate_at(
+                &HashMap::from([("extra_email".to_string(), "bot".to_string())]),
+                0
+            )
+            .is_ok());
         config.enabled = true;
-        assert!(Honeypot::new(&config).validate_at(&HashMap::new(), 0).is_err());
+        assert!(Honeypot::new(&config)
+            .validate_at(&HashMap::new(), 0)
+            .is_err());
     }
 
     #[test]
@@ -313,6 +365,9 @@ mod tests {
         assert_ne!(good, tampered);
         let mut bad = fields(&honeypot, 1_000_000, "");
         bad.insert("honeypot_time".to_string(), tampered);
-        assert_eq!(honeypot.validate_at(&bad, 1_000_010), Err(HoneypotError::InvalidToken));
+        assert_eq!(
+            honeypot.validate_at(&bad, 1_000_010),
+            Err(HoneypotError::InvalidToken)
+        );
     }
 }

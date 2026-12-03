@@ -2,8 +2,8 @@
 //! redirect instead.
 
 use laravel::container::Inject;
-use laravel::http::{IntoResponse, Next, Redirect, Request, Response};
 use laravel::http::middleware;
+use laravel::http::{IntoResponse, Next, Redirect, Request, Response};
 
 use crate::redirector::Redirector;
 
@@ -23,6 +23,10 @@ pub async fn redirect_missing_pages(
         return Ok(response);
     };
     let target = Redirect::to(redirect.to);
-    let target = if redirect.status == 301 { target.permanent() } else { target };
+    let target = if redirect.status == 301 {
+        target.permanent()
+    } else {
+        target
+    };
     Ok(target.into_response())
 }

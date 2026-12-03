@@ -15,7 +15,7 @@ use std::pin::Pin;
 use std::sync::RwLock;
 
 use laravel::http::client::{self, PendingRequest};
-use serde_json::{Map, Value as Json, json};
+use serde_json::{json, Map, Value as Json};
 
 use crate::engine::{Document, Engine, Filter, Hit, Operator, Results, Sort};
 use crate::http::{found, segment, successful};
@@ -150,7 +150,9 @@ impl Engine for TypesenseEngine {
                     Json::String(text) => text.clone(),
                     other => other.to_string(),
                 };
-                let request = client::delete(self.collection_url(index, &format!("/documents/{}", segment(&id))));
+                let request = client::delete(
+                    self.collection_url(index, &format!("/documents/{}", segment(&id))),
+                );
                 found(self.request(request).send().await)?;
             }
             Ok(())
@@ -172,7 +174,10 @@ impl Engine for TypesenseEngine {
             let page = offset / limit + 1;
             let per_page = limit + offset % limit;
             let mut body = Map::new();
-            body.insert("q".into(), json!(if terms.trim().is_empty() { "*" } else { terms }));
+            body.insert(
+                "q".into(),
+                json!(if terms.trim().is_empty() { "*" } else { terms }),
+            );
             body.insert("query_by".into(), json!(query_by));
             if !filters.is_empty() {
                 body.insert("filter_by".into(), json!(filter_by(filters)?));
@@ -180,7 +185,13 @@ impl Engine for TypesenseEngine {
             if !sort.is_empty() {
                 let sort_by: Vec<String> = sort
                     .iter()
-                    .map(|sort| format!("{}:{}", sort.field, if sort.descending { "desc" } else { "asc" }))
+                    .map(|sort| {
+                        format!(
+                            "{}:{}",
+                            sort.field,
+                            if sort.descending { "desc" } else { "asc" }
+                        )
+                    })
                     .collect();
                 body.insert("sort_by".into(), json!(sort_by.join(", ")));
             }
@@ -210,7 +221,10 @@ impl Engine for TypesenseEngine {
         })
     }
 
-    fn flush<'a>(&'a self, index: &'a str) -> Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + 'a>> {
+    fn flush<'a>(
+        &'a self,
+        index: &'a str,
+    ) -> Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             // Typesense has no clear-all endpoint, so read the ids in pages and
             // delete them, until a page comes back empty.

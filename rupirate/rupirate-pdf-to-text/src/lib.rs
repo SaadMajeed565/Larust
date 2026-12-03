@@ -118,7 +118,10 @@ mod tests {
             b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
         );
         // 4: content stream
-        let stream = format!("BT /F1 24 Tf 100 700 Td ({}) Tj ET\n", escape_pdf_string(text));
+        let stream = format!(
+            "BT /F1 24 Tf 100 700 Td ({}) Tj ET\n",
+            escape_pdf_string(text)
+        );
         offsets.push(pdf.len());
         pdf.extend_from_slice(
             format!(
@@ -140,10 +143,8 @@ mod tests {
             pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
         }
         pdf.extend_from_slice(
-            format!(
-                "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n"
-            )
-            .as_bytes(),
+            format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n")
+                .as_bytes(),
         );
         pdf
     }

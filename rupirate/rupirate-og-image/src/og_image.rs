@@ -78,10 +78,8 @@ impl OgImage {
         let mut og = Self::new();
         og.width = config.width.max(1);
         og.height = config.height.max(1);
-        og.background =
-            parse_hex_color(&config.background).unwrap_or(Rgb([0x1a, 0x1a, 0x2e]));
-        og.title_color =
-            parse_hex_color(&config.title_color).unwrap_or(Rgb([0xff, 0xff, 0xff]));
+        og.background = parse_hex_color(&config.background).unwrap_or(Rgb([0x1a, 0x1a, 0x2e]));
+        og.title_color = parse_hex_color(&config.title_color).unwrap_or(Rgb([0xff, 0xff, 0xff]));
         og.subtitle_color =
             parse_hex_color(&config.subtitle_color).unwrap_or(Rgb([0xe0, 0xe0, 0xe0]));
         if !config.font_path.is_empty() {
@@ -248,11 +246,9 @@ impl OgImage {
         let title_font = font.as_scaled(PxScale::from(self.title_size));
         let subtitle_font = font.as_scaled(PxScale::from(self.subtitle_size));
         let line_gap = 14.0;
-        let title_height =
-            title_lines.len() as f32 * (title_font.height() + line_gap) - line_gap;
-        let subtitle_height = subtitle_lines.len() as f32
-            * (subtitle_font.height() + line_gap)
-            - line_gap;
+        let title_height = title_lines.len() as f32 * (title_font.height() + line_gap) - line_gap;
+        let subtitle_height =
+            subtitle_lines.len() as f32 * (subtitle_font.height() + line_gap) - line_gap;
         let gap = if subtitle_lines.is_empty() { 0.0 } else { 28.0 };
         let block_height = title_height + gap + subtitle_height;
         let mut y = (self.height as f32 - block_height) / 2.0;
@@ -306,21 +302,15 @@ impl OgImage {
     }
 
     fn render_background(&self) -> Result<RgbImage, OgImageError> {
-        let mut img: RgbImage =
-            ImageBuffer::from_pixel(self.width, self.height, self.background);
+        let mut img: RgbImage = ImageBuffer::from_pixel(self.width, self.height, self.background);
         if let Some(bg_path) = &self.background_image {
             let bg = image::open(bg_path)?.to_rgb8();
             let (bw, bh) = bg.dimensions();
-            let scale = (self.width as f32 / bw as f32)
-                .max(self.height as f32 / bh as f32);
+            let scale = (self.width as f32 / bw as f32).max(self.height as f32 / bh as f32);
             let nw = (bw as f32 * scale).ceil() as u32;
             let nh = (bh as f32 * scale).ceil() as u32;
-            let resized = image::imageops::resize(
-                &bg,
-                nw,
-                nh,
-                image::imageops::FilterType::Lanczos3,
-            );
+            let resized =
+                image::imageops::resize(&bg, nw, nh, image::imageops::FilterType::Lanczos3);
             let cropped = image::imageops::crop_imm(
                 &resized,
                 (nw - self.width) / 2,
@@ -386,10 +376,7 @@ pub fn default_font_candidates() -> Vec<PathBuf> {
 pub fn parse_hex_color(input: &str) -> Result<Rgb<u8>, OgImageError> {
     let hex = input.strip_prefix('#').unwrap_or(input);
     let expanded = match hex.len() {
-        3 => hex
-            .chars()
-            .flat_map(|c| [c, c])
-            .collect::<String>(),
+        3 => hex.chars().flat_map(|c| [c, c]).collect::<String>(),
         6 => hex.to_string(),
         _ => return Err(OgImageError::InvalidColor(input.to_string())),
     };
@@ -513,8 +500,7 @@ fn draw_text(
             outlined.draw(|gx, gy, coverage| {
                 let px = bounds.min.x as i32 + gx as i32;
                 let py = bounds.min.y as i32 + gy as i32;
-                if px < 0 || py < 0 || px as u32 >= img.width() || py as u32 >= img.height()
-                {
+                if px < 0 || py < 0 || px as u32 >= img.width() || py as u32 >= img.height() {
                     return;
                 }
                 let pixel = img.get_pixel_mut(px as u32, py as u32);
@@ -600,9 +586,7 @@ mod tests {
 
     #[test]
     fn missing_font_reports_a_clear_error() {
-        let result = OgImage::new()
-            .font("/nonexistent/font.ttf")
-            .render_png();
+        let result = OgImage::new().font("/nonexistent/font.ttf").render_png();
         // If a system font exists the explicit (missing) path is still
         // skipped and the system font is used; only assert the error when
         // no font exists anywhere.

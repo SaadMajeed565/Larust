@@ -146,12 +146,18 @@ impl Ray {
 
     /// Send a value with a label shown next to it in Ray.
     pub fn label(&self, label: &str) -> LabeledRay<'_> {
-        LabeledRay { ray: self, label: label.to_string() }
+        LabeledRay {
+            ray: self,
+            label: label.to_string(),
+        }
     }
 
     /// Send a value in a colour in Ray.
     pub fn color(&self, color: &str) -> ColoredRay<'_> {
-        ColoredRay { ray: self, color: color.to_string() }
+        ColoredRay {
+            ray: self,
+            color: color.to_string(),
+        }
     }
 
     /// Tell Ray to clear its screen.

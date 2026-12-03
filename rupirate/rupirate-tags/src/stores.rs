@@ -65,18 +65,12 @@ impl TagStore for InMemoryTagStore {
             .collect())
     }
 
-    async fn find_tag(
-        &self,
-        slug: &str,
-        tag_type: Option<&str>,
-    ) -> Result<Option<Tag>, TagError> {
+    async fn find_tag(&self, slug: &str, tag_type: Option<&str>) -> Result<Option<Tag>, TagError> {
         let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         Ok(inner
             .tags
             .iter()
-            .find(|t| {
-                t.slug == slug && tag_type.is_none_or(|ty| t.tag_type.as_deref() == Some(ty))
-            })
+            .find(|t| t.slug == slug && tag_type.is_none_or(|ty| t.tag_type.as_deref() == Some(ty)))
             .cloned())
     }
 
@@ -91,9 +85,11 @@ impl TagStore for InMemoryTagStore {
         }
         let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         // Re-check under the write lock (another call may have created it).
-        if let Some(tag) = inner.tags.iter().find(|t| {
-            t.slug == slug && tag_type.is_none_or(|ty| t.tag_type.as_deref() == Some(ty))
-        }) {
+        if let Some(tag) = inner
+            .tags
+            .iter()
+            .find(|t| t.slug == slug && tag_type.is_none_or(|ty| t.tag_type.as_deref() == Some(ty)))
+        {
             return Ok(tag.clone());
         }
         inner.next_id += 1;
@@ -107,11 +103,7 @@ impl TagStore for InMemoryTagStore {
         Ok(tag)
     }
 
-    async fn tags_for(
-        &self,
-        taggable_type: &str,
-        taggable_id: i64,
-    ) -> Result<Vec<Tag>, TagError> {
+    async fn tags_for(&self, taggable_type: &str, taggable_id: i64) -> Result<Vec<Tag>, TagError> {
         let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let tag_ids: HashSet<i64> = inner
             .taggings
@@ -181,12 +173,7 @@ impl TagStore for InMemoryTagStore {
         Ok(())
     }
 
-    async fn rename_tag(
-        &self,
-        tag_id: i64,
-        name: &str,
-        slug: &str,
-    ) -> Result<Tag, TagError> {
+    async fn rename_tag(&self, tag_id: i64, name: &str, slug: &str) -> Result<Tag, TagError> {
         let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         let tag = inner
             .tags
@@ -212,16 +199,14 @@ impl DbTagStore {
         Self
     }
 
-    async fn find_row(
-        &self,
-        slug: &str,
-        tag_type: Option<&str>,
-    ) -> Result<Option<Tag>, TagError> {
+    async fn find_row(&self, slug: &str, tag_type: Option<&str>) -> Result<Option<Tag>, TagError> {
         let row = match tag_type {
             Some(t) => {
-                db::query!("SELECT id, name, slug, type FROM tags WHERE slug = {slug} AND type = {t}")
-                    .select_one_as::<TagRow>()
-                    .await?
+                db::query!(
+                    "SELECT id, name, slug, type FROM tags WHERE slug = {slug} AND type = {t}"
+                )
+                .select_one_as::<TagRow>()
+                .await?
             }
             None => {
                 db::query!("SELECT id, name, slug, type FROM tags WHERE slug = {slug}")
@@ -251,11 +236,7 @@ impl TagStore for DbTagStore {
         Ok(rows.into_iter().map(Tag::from).collect())
     }
 
-    async fn find_tag(
-        &self,
-        slug: &str,
-        tag_type: Option<&str>,
-    ) -> Result<Option<Tag>, TagError> {
+    async fn find_tag(&self, slug: &str, tag_type: Option<&str>) -> Result<Option<Tag>, TagError> {
         self.find_row(slug, tag_type).await
     }
 
@@ -277,11 +258,7 @@ impl TagStore for DbTagStore {
             .ok_or_else(|| TagError::NotFound(slug.to_string()))
     }
 
-    async fn tags_for(
-        &self,
-        taggable_type: &str,
-        taggable_id: i64,
-    ) -> Result<Vec<Tag>, TagError> {
+    async fn tags_for(&self, taggable_type: &str, taggable_id: i64) -> Result<Vec<Tag>, TagError> {
         let rows = db::query!(
             "SELECT t.id, t.name, t.slug, t.type FROM tags t \
              JOIN taggables tg ON tg.tag_id = t.id \
@@ -339,11 +316,10 @@ impl TagStore for DbTagStore {
     }
 
     async fn taggables_for(&self, tag_id: i64) -> Result<Vec<(String, i64)>, TagError> {
-        let rows = db::query!(
-            "SELECT taggable_type, taggable_id FROM taggables WHERE tag_id = {tag_id}"
-        )
-        .select_as::<TaggingRow>()
-        .await?;
+        let rows =
+            db::query!("SELECT taggable_type, taggable_id FROM taggables WHERE tag_id = {tag_id}")
+                .select_as::<TaggingRow>()
+                .await?;
         Ok(rows
             .into_iter()
             .map(|r| (r.taggable_type, r.taggable_id))
@@ -360,21 +336,14 @@ impl TagStore for DbTagStore {
         Ok(())
     }
 
-    async fn rename_tag(
-        &self,
-        tag_id: i64,
-        name: &str,
-        slug: &str,
-    ) -> Result<Tag, TagError> {
+    async fn rename_tag(&self, tag_id: i64, name: &str, slug: &str) -> Result<Tag, TagError> {
         db::query!("UPDATE tags SET name = {name}, slug = {slug} WHERE id = {tag_id}")
             .update()
             .await?;
-        let row = db::query!(
-            "SELECT id, name, slug, type FROM tags WHERE id = {tag_id}"
-        )
-        .select_one_as::<TagRow>()
-        .await?
-        .ok_or_else(|| TagError::NotFound(tag_id.to_string()))?;
+        let row = db::query!("SELECT id, name, slug, type FROM tags WHERE id = {tag_id}")
+            .select_one_as::<TagRow>()
+            .await?
+            .ok_or_else(|| TagError::NotFound(tag_id.to_string()))?;
         Ok(Tag::from(row))
     }
 }

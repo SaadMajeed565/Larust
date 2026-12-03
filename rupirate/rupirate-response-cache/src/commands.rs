@@ -5,10 +5,7 @@ use crate::response_cache::ResponseCache;
 
 /// Clear the whole response cache.
 #[laravel::console::command("response-cache:clear")]
-pub async fn clear(
-    console: &mut Console,
-    cache: Inject<ResponseCache>,
-) -> laravel::Result<()> {
+pub async fn clear(console: &mut Console, cache: Inject<ResponseCache>) -> laravel::Result<()> {
     cache.flush().await?;
     console.success("Response cache cleared.");
     Ok(())

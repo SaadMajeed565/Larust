@@ -34,9 +34,7 @@ pub fn routes(route: &mut Router) {
         });
 
     // Passport bearer-token API.
-    route
-        .middleware(authenticate_with_passport)
-        .group(|route| {
-            route.get("/passport-me", api::passport_me);
-        });
+    route.middleware(authenticate_with_passport).group(|route| {
+        route.get("/passport-me", api::passport_me);
+    });
 }

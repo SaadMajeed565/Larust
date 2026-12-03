@@ -76,7 +76,11 @@ impl StripeClient {
         Ok(response.json()?)
     }
 
-    async fn post<T: DeserializeOwned>(&self, path: &str, form: Vec<(String, String)>) -> laravel::Result<T> {
+    async fn post<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        form: Vec<(String, String)>,
+    ) -> laravel::Result<T> {
         self.require_key()?;
         let request = client::post(self.url(path)).form(form);
         let response = self.request(request).send().await?;
@@ -95,7 +99,11 @@ impl StripeClient {
     // -- Customers ---------------------------------------------------------
 
     /// Create a customer with an email and a name.
-    pub async fn create_customer(&self, email: &str, name: Option<&str>) -> laravel::Result<Customer> {
+    pub async fn create_customer(
+        &self,
+        email: &str,
+        name: Option<&str>,
+    ) -> laravel::Result<Customer> {
         let mut form = vec![("email".to_string(), email.to_string())];
         if let Some(name) = name {
             form.push(("name".to_string(), name.to_string()));
@@ -166,13 +174,17 @@ impl StripeClient {
             )
             .await
         } else {
-            self.delete(&format!("/subscriptions/{subscription_id}")).await
+            self.delete(&format!("/subscriptions/{subscription_id}"))
+                .await
         }
     }
 
     /// Resume a subscription cancelled at period end: clear
     /// `cancel_at_period_end` so it bills again.
-    pub async fn resume_subscription(&self, subscription_id: &str) -> laravel::Result<Subscription> {
+    pub async fn resume_subscription(
+        &self,
+        subscription_id: &str,
+    ) -> laravel::Result<Subscription> {
         self.post(
             &format!("/subscriptions/{subscription_id}"),
             vec![("cancel_at_period_end".to_string(), "false".to_string())],
@@ -198,7 +210,10 @@ impl StripeClient {
             vec![
                 ("items[0][id]".to_string(), item.id.clone()),
                 ("items[0][price]".to_string(), price_id.to_string()),
-                ("proration_behavior".to_string(), "create_prorations".to_string()),
+                (
+                    "proration_behavior".to_string(),
+                    "create_prorations".to_string(),
+                ),
             ],
         )
         .await
@@ -221,7 +236,10 @@ impl StripeClient {
             vec![
                 ("items[0][id]".to_string(), item.id.clone()),
                 ("items[0][quantity]".to_string(), quantity.to_string()),
-                ("proration_behavior".to_string(), "create_prorations".to_string()),
+                (
+                    "proration_behavior".to_string(),
+                    "create_prorations".to_string(),
+                ),
             ],
         )
         .await
@@ -271,7 +289,11 @@ impl StripeClient {
     // -- Invoices ----------------------------------------------------------
 
     /// List a customer's invoices, newest first.
-    pub async fn list_invoices(&self, customer_id: &str, limit: u64) -> laravel::Result<Vec<Invoice>> {
+    pub async fn list_invoices(
+        &self,
+        customer_id: &str,
+        limit: u64,
+    ) -> laravel::Result<Vec<Invoice>> {
         let path = format!("/invoices?customer={customer_id}&limit={limit}");
         let page: InvoicePage = self.get(&path).await?;
         Ok(page.data)

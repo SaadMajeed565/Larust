@@ -73,13 +73,28 @@ pub trait TagStore: Send + Sync {
     /// Find a tag by slug (and type, when given).
     async fn find_tag(&self, slug: &str, tag_type: Option<&str>) -> Result<Option<Tag>, TagError>;
     /// Find a tag by slug, or create it from the given name.
-    async fn find_or_create(&self, name: &str, slug: &str, tag_type: Option<&str>) -> Result<Tag, TagError>;
+    async fn find_or_create(
+        &self,
+        name: &str,
+        slug: &str,
+        tag_type: Option<&str>,
+    ) -> Result<Tag, TagError>;
     /// Tags attached to a (type, id) pair.
     async fn tags_for(&self, taggable_type: &str, taggable_id: i64) -> Result<Vec<Tag>, TagError>;
     /// Attach a tag to a (type, id) pair (no-op when already attached).
-    async fn attach(&self, taggable_type: &str, taggable_id: i64, tag_id: i64) -> Result<(), TagError>;
+    async fn attach(
+        &self,
+        taggable_type: &str,
+        taggable_id: i64,
+        tag_id: i64,
+    ) -> Result<(), TagError>;
     /// Detach a tag from a (type, id) pair.
-    async fn detach(&self, taggable_type: &str, taggable_id: i64, tag_id: i64) -> Result<(), TagError>;
+    async fn detach(
+        &self,
+        taggable_type: &str,
+        taggable_id: i64,
+        tag_id: i64,
+    ) -> Result<(), TagError>;
     /// Detach every tag from a (type, id) pair.
     async fn detach_all(&self, taggable_type: &str, taggable_id: i64) -> Result<(), TagError>;
     /// All (type, id) pairs a tag is attached to.
@@ -172,7 +187,9 @@ impl TagService {
         let mut attached = Vec::new();
         for name in names {
             let tag = self.find_or_create(name, tag_type).await?;
-            self.store.attach(taggable_type, taggable_id, tag.id).await?;
+            self.store
+                .attach(taggable_type, taggable_id, tag.id)
+                .await?;
             attached.push(tag);
         }
         Ok(attached)
@@ -186,7 +203,9 @@ impl TagService {
         tags: &[Tag],
     ) -> Result<(), TagError> {
         for tag in tags {
-            self.store.attach(taggable_type, taggable_id, tag.id).await?;
+            self.store
+                .attach(taggable_type, taggable_id, tag.id)
+                .await?;
         }
         Ok(())
     }
@@ -201,7 +220,9 @@ impl TagService {
     ) -> Result<(), TagError> {
         for name in names {
             if let Some(tag) = self.find_by_slug(&slugify(name), tag_type).await? {
-                self.store.detach(taggable_type, taggable_id, tag.id).await?;
+                self.store
+                    .detach(taggable_type, taggable_id, tag.id)
+                    .await?;
             }
         }
         Ok(())
@@ -232,13 +253,17 @@ impl TagService {
         let mut changes = SyncChanges::default();
         for tag in &wanted {
             if !current.iter().any(|t| t.id == tag.id) {
-                self.store.attach(taggable_type, taggable_id, tag.id).await?;
+                self.store
+                    .attach(taggable_type, taggable_id, tag.id)
+                    .await?;
                 changes.attached.push(tag.clone());
             }
         }
         for tag in &current {
             if !wanted.iter().any(|t| t.id == tag.id) {
-                self.store.detach(taggable_type, taggable_id, tag.id).await?;
+                self.store
+                    .detach(taggable_type, taggable_id, tag.id)
+                    .await?;
                 changes.detached.push(tag.clone());
             }
         }
@@ -246,11 +271,7 @@ impl TagService {
     }
 
     /// Delete a tag (and all its taggings) by slug.
-    pub async fn delete_by_slug(
-        &self,
-        slug: &str,
-        tag_type: Option<&str>,
-    ) -> Result<(), TagError> {
+    pub async fn delete_by_slug(&self, slug: &str, tag_type: Option<&str>) -> Result<(), TagError> {
         match self.find_by_slug(slug, tag_type).await? {
             Some(tag) => self.store.delete_tag(tag.id).await,
             None => Err(TagError::NotFound(slug.to_string())),
@@ -338,7 +359,11 @@ pub trait HasTags {
     where
         Self: Sync,
     {
-        async move { service.tags_for(self.taggable_type(), self.taggable_id()).await }
+        async move {
+            service
+                .tags_for(self.taggable_type(), self.taggable_id())
+                .await
+        }
     }
 
     /// Attach tags by name to this model.
@@ -414,8 +439,14 @@ mod tests {
     #[tokio::test]
     async fn attach_is_idempotent() {
         let service = service();
-        service.attach_names("posts", 1, &["rust"], None).await.unwrap();
-        service.attach_names("posts", 1, &["rust"], None).await.unwrap();
+        service
+            .attach_names("posts", 1, &["rust"], None)
+            .await
+            .unwrap();
+        service
+            .attach_names("posts", 1, &["rust"], None)
+            .await
+            .unwrap();
         assert_eq!(service.tags_for("posts", 1).await.unwrap().len(), 1);
     }
 
@@ -460,9 +491,18 @@ mod tests {
             .attach_names("posts", 1, &["rust", "web"], None)
             .await
             .unwrap();
-        service.attach_names("posts", 2, &["rust"], None).await.unwrap();
-        service.attach_names("posts", 3, &["web"], None).await.unwrap();
-        let any = service.with_any_tags("posts", &["rust", "web"], None).await.unwrap();
+        service
+            .attach_names("posts", 2, &["rust"], None)
+            .await
+            .unwrap();
+        service
+            .attach_names("posts", 3, &["web"], None)
+            .await
+            .unwrap();
+        let any = service
+            .with_any_tags("posts", &["rust", "web"], None)
+            .await
+            .unwrap();
         assert_eq!(any.len(), 3);
         let all = service
             .with_all_tags("posts", &["rust", "web"], None)

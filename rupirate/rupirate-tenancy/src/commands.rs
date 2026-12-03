@@ -1,8 +1,8 @@
-use laravel::console::{Console, clap};
+use laravel::console::{clap, Console};
 use laravel::container::Inject;
 
-use crate::Tenancy;
 use crate::models::Tenant;
+use crate::Tenancy;
 
 /// List every tenant.
 #[laravel::console::command("tenants:list")]

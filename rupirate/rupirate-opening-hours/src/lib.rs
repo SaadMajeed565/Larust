@@ -200,11 +200,7 @@ impl OpeningHoursBuilder {
     /// Set one or more ranges for a weekday. Ranges are strings like
     /// `"09:00-17:00"`; pass several for split days (`"09:00-12:00"`,
     /// `"13:00-17:00"`).
-    pub fn day(
-        mut self,
-        day: Weekday,
-        ranges: &[&str],
-    ) -> Result<Self, OpeningHoursError> {
+    pub fn day(mut self, day: Weekday, ranges: &[&str]) -> Result<Self, OpeningHoursError> {
         let mut parsed = Vec::with_capacity(ranges.len());
         for r in ranges {
             parsed.push(TimeRange::parse(r)?);

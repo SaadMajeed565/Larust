@@ -1,10 +1,9 @@
 use std::time::{Duration, SystemTime};
 
-use laravel::Application;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
+use laravel::Application;
 use rupirate_schedule_monitor::{
-    MonitorIssue, RunStatus, ScheduleMonitor, ScheduleMonitorConfig,
-    ScheduleMonitorServiceProvider,
+    MonitorIssue, RunStatus, ScheduleMonitor, ScheduleMonitorConfig, ScheduleMonitorServiceProvider,
 };
 
 /// Minimal test application: testing env + the schedule-monitor provider.
@@ -42,7 +41,8 @@ async fn started_runs_are_recorded(app: Application) {
     let last = monitor.last_run("emails:send").expect("run recorded");
     assert_eq!(last.status, RunStatus::Started);
     assert_eq!(
-        monitor.status()[0].expression, "* * * * *",
+        monitor.status()[0].expression,
+        "* * * * *",
         "expression recorded"
     );
 }

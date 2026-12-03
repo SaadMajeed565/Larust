@@ -29,7 +29,9 @@ impl ServiceProvider for SocialiteServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            Ok(Socialite::new(app.config().section::<SocialiteConfig>().clone()))
+            Ok(Socialite::new(
+                app.config().section::<SocialiteConfig>().clone(),
+            ))
         });
 
         app.social().extend("facebook", |_config| Facebook);
@@ -38,7 +40,10 @@ impl ServiceProvider for SocialiteServiceProvider {
             let prefix = app.config().section::<SocialiteConfig>().prefix.clone();
             app.routing().web(move |route| {
                 route.get(&format!("{prefix}/{{provider}}"), crate::http::redirect);
-                route.get(&format!("{prefix}/{{provider}}/callback"), crate::http::callback);
+                route.get(
+                    &format!("{prefix}/{{provider}}/callback"),
+                    crate::http::callback,
+                );
             });
         }
     }

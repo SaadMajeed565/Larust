@@ -1,7 +1,7 @@
 //! Console commands: `settings:list`, `settings:get`, `settings:set`,
 //! `settings:forget`.
 
-use laravel::console::{Console, clap, command};
+use laravel::console::{clap, command, Console};
 use laravel::container::Inject;
 
 use crate::settings::Settings;
@@ -13,7 +13,11 @@ pub struct ListSettings;
 
 #[command]
 impl ListSettings {
-    async fn handle(self, console: &mut Console, settings: Inject<Settings>) -> laravel::Result<()> {
+    async fn handle(
+        self,
+        console: &mut Console,
+        settings: Inject<Settings>,
+    ) -> laravel::Result<()> {
         let all = settings.all().await?;
         if all.is_empty() {
             console.info("No settings stored yet.");
@@ -38,7 +42,11 @@ pub struct GetSetting {
 
 #[command]
 impl GetSetting {
-    async fn handle(self, console: &mut Console, settings: Inject<Settings>) -> laravel::Result<()> {
+    async fn handle(
+        self,
+        console: &mut Console,
+        settings: Inject<Settings>,
+    ) -> laravel::Result<()> {
         match settings.get_raw(&self.key).await? {
             Some(value) => console.line(value.to_string()),
             None => console.info(format!("Setting `{}` is not set.", self.key)),
@@ -61,9 +69,13 @@ pub struct SetSetting {
 
 #[command]
 impl SetSetting {
-    async fn handle(self, console: &mut Console, settings: Inject<Settings>) -> laravel::Result<()> {
-        let value: serde_json::Value =
-            serde_json::from_str(&self.value).unwrap_or_else(|_| serde_json::Value::String(self.value.clone()));
+    async fn handle(
+        self,
+        console: &mut Console,
+        settings: Inject<Settings>,
+    ) -> laravel::Result<()> {
+        let value: serde_json::Value = serde_json::from_str(&self.value)
+            .unwrap_or_else(|_| serde_json::Value::String(self.value.clone()));
         settings.set(&self.key, value).await?;
         console.info(format!("Setting `{}` stored.", self.key));
         Ok(())
@@ -80,7 +92,11 @@ pub struct ForgetSetting {
 
 #[command]
 impl ForgetSetting {
-    async fn handle(self, console: &mut Console, settings: Inject<Settings>) -> laravel::Result<()> {
+    async fn handle(
+        self,
+        console: &mut Console,
+        settings: Inject<Settings>,
+    ) -> laravel::Result<()> {
         if settings.forget(&self.key).await? {
             console.info(format!("Setting `{}` deleted.", self.key));
         } else {

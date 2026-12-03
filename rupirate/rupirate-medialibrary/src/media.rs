@@ -37,7 +37,11 @@ pub struct Conversion {
 
 impl Conversion {
     pub fn new(name: impl Into<String>, width: u32, height: u32) -> Self {
-        Self { name: name.into(), width, height }
+        Self {
+            name: name.into(),
+            width,
+            height,
+        }
     }
 
     /// File name of the converted file, e.g. `thumb-photo.jpg`.
@@ -111,7 +115,10 @@ mod tests {
 
     #[test]
     fn conversion_file_name_prefixes_the_name() {
-        assert_eq!(Conversion::new("thumb", 150, 150).file_name("photo.jpg"), "thumb-photo.jpg");
+        assert_eq!(
+            Conversion::new("thumb", 150, 150).file_name("photo.jpg"),
+            "thumb-photo.jpg"
+        );
     }
 
     #[test]

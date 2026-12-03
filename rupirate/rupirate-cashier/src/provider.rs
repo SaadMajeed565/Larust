@@ -25,7 +25,11 @@ impl ServiceProvider for CashierServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.singleton(|app| async move { Ok(Cashier::from_config(app.config().section::<CashierConfig>())) });
+        app.singleton(|app| async move {
+            Ok(Cashier::from_config(
+                app.config().section::<CashierConfig>(),
+            ))
+        });
 
         app.routing().routes(|route| {
             route.post("/stripe/webhook", crate::http::stripe_webhook);

@@ -194,7 +194,10 @@ pub trait Engine: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = laravel::Result<Results>> + Send + 'a>>;
 
     /// Remove every document from `index`. A missing index isn't an error.
-    fn flush<'a>(&'a self, index: &'a str) -> Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + 'a>>;
+    fn flush<'a>(
+        &'a self,
+        index: &'a str,
+    ) -> Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + 'a>>;
 }
 
 /// A search in progress: terms, filters, orders, and a window, built
@@ -225,7 +228,12 @@ impl<'a> Query<'a> {
     }
 
     /// Keep only the documents where `field` compares with `value`.
-    pub fn filter(mut self, field: impl Into<String>, operator: Operator, value: impl Into<Json>) -> Self {
+    pub fn filter(
+        mut self,
+        field: impl Into<String>,
+        operator: Operator,
+        value: impl Into<Json>,
+    ) -> Self {
         self.filters.push(Filter::new(field, operator, value));
         self
     }
@@ -251,7 +259,14 @@ impl<'a> Query<'a> {
     /// Run the search.
     pub async fn get(self) -> laravel::Result<Results> {
         self.engine
-            .search(&self.index, &self.terms, &self.filters, &self.sort, self.offset, self.limit)
+            .search(
+                &self.index,
+                &self.terms,
+                &self.filters,
+                &self.sort,
+                self.offset,
+                self.limit,
+            )
             .await
     }
 
@@ -273,10 +288,11 @@ pub fn passes(document: &Document, filters: &[Filter]) -> bool {
             Operator::Le => compare(value, &filter.value, |ordering| ordering.is_le()),
             Operator::Gt => compare(value, &filter.value, |ordering| ordering.is_gt()),
             Operator::Ge => compare(value, &filter.value, |ordering| ordering.is_ge()),
-            Operator::In => filter
-                .value
-                .as_array()
-                .is_some_and(|values| values.iter().any(|wanted| matches_value(value, wanted, true))),
+            Operator::In => filter.value.as_array().is_some_and(|values| {
+                values
+                    .iter()
+                    .any(|wanted| matches_value(value, wanted, true))
+            }),
             Operator::NotIn => filter.value.as_array().is_some_and(|values| {
                 values
                     .iter()
@@ -297,12 +313,14 @@ fn matches_value(actual: Option<&Json>, wanted: &Json, equal: bool) -> bool {
     same == equal
 }
 
-fn compare(actual: Option<&Json>, wanted: &Json, check: impl Fn(std::cmp::Ordering) -> bool) -> bool {
+fn compare(
+    actual: Option<&Json>,
+    wanted: &Json,
+    check: impl Fn(std::cmp::Ordering) -> bool,
+) -> bool {
     let Some(actual) = actual else { return false };
     match (actual.as_f64(), wanted.as_f64()) {
-        (Some(left), Some(right)) => left
-            .partial_cmp(&right)
-            .is_some_and(check),
+        (Some(left), Some(right)) => left.partial_cmp(&right).is_some_and(check),
         _ => match (actual.as_str(), wanted.as_str()) {
             (Some(left), Some(right)) => check(left.cmp(right)),
             _ => false,
@@ -333,24 +351,46 @@ mod tests {
     #[test]
     fn filters_match_values() {
         let document = doc(1, "Rust tips", true);
-        assert!(passes(&document, &[Filter::new("published", Operator::Eq, true)]));
-        assert!(!passes(&document, &[Filter::new("published", Operator::Eq, false)]));
-        assert!(passes(&document, &[Filter::new("title", Operator::Ne, "Go")]));
         assert!(passes(
             &document,
-            &[Filter::new("title", Operator::In, json!(["Rust tips", "Other"]))]
+            &[Filter::new("published", Operator::Eq, true)]
+        ));
+        assert!(!passes(
+            &document,
+            &[Filter::new("published", Operator::Eq, false)]
+        ));
+        assert!(passes(
+            &document,
+            &[Filter::new("title", Operator::Ne, "Go")]
+        ));
+        assert!(passes(
+            &document,
+            &[Filter::new(
+                "title",
+                Operator::In,
+                json!(["Rust tips", "Other"])
+            )]
         ));
         assert!(!passes(
             &document,
             &[Filter::new("title", Operator::NotIn, json!(["Rust tips"]))]
         ));
-        assert!(!passes(&document, &[Filter::new("missing", Operator::Eq, 1)]));
-        assert!(passes(&document, &[Filter::new("missing", Operator::Eq, Json::Null)]));
+        assert!(!passes(
+            &document,
+            &[Filter::new("missing", Operator::Eq, 1)]
+        ));
+        assert!(passes(
+            &document,
+            &[Filter::new("missing", Operator::Eq, Json::Null)]
+        ));
     }
 
     #[test]
     fn tokenize_splits_and_lowercases() {
-        assert_eq!(tokenize("Rust for Web-Developers!"), ["rust", "for", "web", "developers"]);
+        assert_eq!(
+            tokenize("Rust for Web-Developers!"),
+            ["rust", "for", "web", "developers"]
+        );
     }
 
     #[test]

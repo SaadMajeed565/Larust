@@ -16,6 +16,9 @@ pub struct AnalyticsConfig {
     #[env("ANALYTICS_ACCESS_TOKEN", default = "")]
     pub access_token: String,
 
-    #[env("ANALYTICS_BASE_URL", default = "https://analyticsdata.googleapis.com/v1beta")]
+    #[env(
+        "ANALYTICS_BASE_URL",
+        default = "https://analyticsdata.googleapis.com/v1beta"
+    )]
     pub base_url: String,
 }

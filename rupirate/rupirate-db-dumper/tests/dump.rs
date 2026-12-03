@@ -44,9 +44,7 @@ fn missing_binaries_are_reported() {
 #[test]
 fn debug_output_redacts_passwords() {
     // QA Phase 4: Debug must never print the database password.
-    let mysql = MysqlDumper::new("app")
-        .password("hunter2")
-        .username("root");
+    let mysql = MysqlDumper::new("app").password("hunter2").username("root");
     let debug = format!("{mysql:?}");
     assert!(
         !debug.contains("hunter2"),

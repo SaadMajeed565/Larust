@@ -22,7 +22,11 @@ fn default_status() -> u16 {
 
 impl RedirectRule {
     pub fn new(from: impl Into<String>, to: impl Into<String>) -> Self {
-        Self { from: from.into(), to: to.into(), status: 301 }
+        Self {
+            from: from.into(),
+            to: to.into(),
+            status: 301,
+        }
     }
 
     pub fn with_status(mut self, status: u16) -> Self {
@@ -59,7 +63,9 @@ pub struct Redirector {
 
 impl Redirector {
     pub fn new(rules: Vec<RedirectRule>) -> Self {
-        Self { rules: RwLock::new(rules) }
+        Self {
+            rules: RwLock::new(rules),
+        }
     }
 
     /// Parse rules from the config JSON array. Bad JSON yields no rules.
@@ -83,7 +89,10 @@ impl Redirector {
     pub fn resolve(&self, path: &str) -> Option<Redirect> {
         let rules = self.rules.read().unwrap_or_else(|e| e.into_inner());
         rules.iter().find_map(|rule| {
-            rule.matches(path).map(|to| Redirect { to, status: rule.status })
+            rule.matches(path).map(|to| Redirect {
+                to,
+                status: rule.status,
+            })
         })
     }
 }
@@ -102,7 +111,10 @@ mod tests {
     #[test]
     fn wildcard_captures_the_middle() {
         let rule = RedirectRule::new("/blog/*", "/news/*");
-        assert_eq!(rule.matches("/blog/hello-world"), Some("/news/hello-world".to_string()));
+        assert_eq!(
+            rule.matches("/blog/hello-world"),
+            Some("/news/hello-world".to_string())
+        );
         assert_eq!(rule.matches("/blog/"), Some("/news/".to_string()));
         assert_eq!(rule.matches("/other/x"), None);
     }
@@ -110,7 +122,10 @@ mod tests {
     #[test]
     fn wildcard_with_suffix() {
         let rule = RedirectRule::new("/docs/*.html", "/help/*.md");
-        assert_eq!(rule.matches("/docs/guide.html"), Some("/help/guide.md".to_string()));
+        assert_eq!(
+            rule.matches("/docs/guide.html"),
+            Some("/help/guide.md".to_string())
+        );
         assert_eq!(rule.matches("/docs/guide.pdf"), None);
     }
 
@@ -120,14 +135,26 @@ mod tests {
             RedirectRule::new("/old", "/first"),
             RedirectRule::new("/old", "/second"),
         ]);
-        assert_eq!(redirector.resolve("/old"), Some(Redirect { to: "/first".into(), status: 301 }));
+        assert_eq!(
+            redirector.resolve("/old"),
+            Some(Redirect {
+                to: "/first".into(),
+                status: 301
+            })
+        );
         assert_eq!(redirector.resolve("/missing"), None);
     }
 
     #[test]
     fn from_json_parses_rules() {
         let redirector = Redirector::from_json(r#"[{"from":"/a","to":"/b","status":302}]"#);
-        assert_eq!(redirector.resolve("/a"), Some(Redirect { to: "/b".into(), status: 302 }));
+        assert_eq!(
+            redirector.resolve("/a"),
+            Some(Redirect {
+                to: "/b".into(),
+                status: 302
+            })
+        );
         let empty = Redirector::from_json("not json");
         assert_eq!(empty.resolve("/a"), None);
     }

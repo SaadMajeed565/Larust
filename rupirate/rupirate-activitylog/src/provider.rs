@@ -24,7 +24,10 @@ impl ServiceProvider for ActivityLogServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             let config = app.config().section::<ActivityLogConfig>();
-            Ok(ActivityLogger::new(config.default_log.clone(), config.retention_days))
+            Ok(ActivityLogger::new(
+                config.default_log.clone(),
+                config.retention_days,
+            ))
         });
 
         app.migrations()

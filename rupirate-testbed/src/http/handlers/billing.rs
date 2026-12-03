@@ -35,15 +35,20 @@ pub async fn invoices(Authenticated(user): Authenticated<User>) -> laravel::Resu
 }
 
 /// Render one invoice as a PDF (rupirate-dompdf).
-pub async fn invoice_pdf(invoice: Invoice, pdf: Inject<Dompdf>) -> laravel::Result<Response> {
+pub async fn invoice_pdf(
+    Authenticated(user): Authenticated<User>,
+    invoice: Invoice,
+    pdf: Inject<Dompdf>,
+) -> laravel::Result<Response> {
+    if invoice.user_id != user.id {
+        laravel::abort!(404);
+    }
     let mut doc = pdf.load_view("invoices.show", &invoice)?;
     doc.download(&format!("invoice-{}.pdf", invoice.number))
 }
 
 /// Subscription page: current period as a rupirate-period.
-pub async fn subscription(
-    Authenticated(user): Authenticated<User>,
-) -> laravel::Result<View> {
+pub async fn subscription(Authenticated(user): Authenticated<User>) -> laravel::Result<View> {
     let sub = Subscription::query()
         .filter(Subscription::user_id.eq(user.id))
         .filter(Subscription::status.eq("active"))
@@ -51,16 +56,11 @@ pub async fn subscription(
         .first()
         .await?;
     let to_utc = |t: laravel::time::Timestamp| {
-        DateTime::<Utc>::from_timestamp(t.as_second(), t.subsec_nanosecond() as u32)
-            .unwrap_or_default()
+        DateTime::<Utc>::from_timestamp(t.as_second(), t.subsec_nanosecond() as u32).unwrap_or_default()
     };
-    let period = sub.as_ref().and_then(|s| {
-        Period::new(
-            to_utc(s.current_period_start),
-            to_utc(s.current_period_end),
-        )
-        .ok()
-    });
+    let period = sub
+        .as_ref()
+        .and_then(|s| Period::new(to_utc(s.current_period_start), to_utc(s.current_period_end)).ok());
     let period_days = period.as_ref().map(|p| p.duration().num_days());
     Ok(view("billing.subscription", data! { sub, period_days }))
 }

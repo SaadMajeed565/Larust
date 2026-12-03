@@ -1,10 +1,10 @@
-use laravel::Application;
-use laravel::auth::{Authenticatable, Authenticated, Authenticate, RememberToken};
+use laravel::auth::{Authenticatable, Authenticate, Authenticated, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::model::{create, model};
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::time::Timestamp;
 use laravel::time::ToSpan;
+use laravel::Application;
 use rupirate_sanctum::{
     CheckAbilities, CheckAbility, Sanctum, SanctumConfig, SanctumGuard, SanctumServiceProvider,
 };
@@ -152,7 +152,11 @@ async fn wrong_secret_unknown_id_and_garbage_are_rejected(app: Application) {
         .await
         .unwrap();
 
-    assert!(sanctum.find_token("999|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").await.unwrap().is_none());
+    assert!(sanctum
+        .find_token("999|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .await
+        .unwrap()
+        .is_none());
     let (id, _) = created.plain_text_token.split_once('|').unwrap();
     assert!(sanctum
         .find_token(&format!("{id}|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
@@ -216,12 +220,14 @@ async fn revoke_and_revoke_all(app: Application) {
         .await
         .unwrap()
         .is_none());
-    assert!(sanctum
-        .find_token(&bob_one.plain_text_token)
-        .await
-        .unwrap()
-        .is_some(),
-        "bob's token survives");
+    assert!(
+        sanctum
+            .find_token(&bob_one.plain_text_token)
+            .await
+            .unwrap()
+            .is_some(),
+        "bob's token survives"
+    );
 }
 
 #[laravel::test(app = create)]
@@ -270,7 +276,10 @@ async fn guard_authenticates_bearer_token(app: Application) {
         .unwrap();
 
     app.get("/api/me")
-        .header("authorization", format!("Bearer {}", created.plain_text_token))
+        .header(
+            "authorization",
+            format!("Bearer {}", created.plain_text_token),
+        )
         .await
         .assert_ok()
         .assert_see("taylor@example.com");
@@ -278,7 +287,10 @@ async fn guard_authenticates_bearer_token(app: Application) {
     app.get("/api/me").await.assert_unauthorized();
 
     app.get("/api/me")
-        .header("authorization", "Bearer 1|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .header(
+            "authorization",
+            "Bearer 1|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )
         .await
         .assert_unauthorized();
 }
@@ -298,18 +310,27 @@ async fn abilities_middleware_allows_and_denies(app: Application) {
 
     // `read` satisfies "read OR admin", but not "admin".
     app.get("/api/either")
-        .header("authorization", format!("Bearer {}", reader.plain_text_token))
+        .header(
+            "authorization",
+            format!("Bearer {}", reader.plain_text_token),
+        )
         .await
         .assert_ok()
         .assert_see("either ok");
     app.get("/api/admin")
-        .header("authorization", format!("Bearer {}", reader.plain_text_token))
+        .header(
+            "authorization",
+            format!("Bearer {}", reader.plain_text_token),
+        )
         .await
         .assert_forbidden();
 
     // `*` satisfies everything.
     app.get("/api/admin")
-        .header("authorization", format!("Bearer {}", admin.plain_text_token))
+        .header(
+            "authorization",
+            format!("Bearer {}", admin.plain_text_token),
+        )
         .await
         .assert_ok()
         .assert_see("admin ok");

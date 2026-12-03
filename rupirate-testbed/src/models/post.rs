@@ -1,4 +1,4 @@
-use laravel::model::{BelongsTo, HasMany, Faker, IntoCreate, create, factory, model};
+use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use rupirate_scout::Searchable;
 use rupirate_tags::HasTags;

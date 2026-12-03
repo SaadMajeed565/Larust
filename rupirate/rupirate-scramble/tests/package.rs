@@ -1,5 +1,5 @@
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
+use laravel::Application;
 use rupirate_scramble::{Operation, Scramble, ScrambleServiceProvider};
 use serde::Serialize;
 
@@ -96,19 +96,13 @@ async fn registered_metadata_enriches_the_document(app: Application) {
 
 #[laravel::test(app = create)]
 async fn export_command_writes_the_document(app: Application) {
-    let dir = std::env::temp_dir().join(format!(
-        "rupirate-scramble-export-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("rupirate-scramble-export-{}", std::process::id()));
     let output = dir.join("openapi.json");
     let _ = std::fs::remove_dir_all(&dir);
 
-    app.command(&format!(
-        "scramble:export --output {}",
-        output.display()
-    ))
-    .await
-    .assert_successful();
+    app.command(&format!("scramble:export --output {}", output.display()))
+        .await
+        .assert_successful();
 
     let text = std::fs::read_to_string(&output).unwrap();
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -121,10 +115,7 @@ async fn export_command_writes_the_document(app: Application) {
 
 #[laravel::test(app = create)]
 async fn export_ui_writes_a_docs_page(app: Application) {
-    let dir = std::env::temp_dir().join(format!(
-        "rupirate-scramble-ui-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("rupirate-scramble-ui-{}", std::process::id()));
     let output = dir.join("openapi.json");
     let _ = std::fs::remove_dir_all(&dir);
 

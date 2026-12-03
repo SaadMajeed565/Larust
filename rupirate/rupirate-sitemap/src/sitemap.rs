@@ -318,9 +318,7 @@ impl SitemapIndex {
     pub fn to_xml(&self) -> String {
         let mut out = String::new();
         out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-        out.push_str(
-            "<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
-        );
+        out.push_str("<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
         for (loc, lastmod) in &self.entries {
             out.push_str("  <sitemap>\n");
             out.push_str(&format!("    <loc>{}</loc>\n", escape_xml(loc)));
@@ -340,14 +338,12 @@ mod tests {
 
     #[test]
     fn renders_a_urlset() {
-        let sitemap = Sitemap::new("https://example.com")
-            .add_url("/")
-            .add(
-                Url::new("https://example.com/about")
-                    .lastmod("2026-12-01")
-                    .changefreq(Changefreq::Monthly)
-                    .priority(0.8),
-            );
+        let sitemap = Sitemap::new("https://example.com").add_url("/").add(
+            Url::new("https://example.com/about")
+                .lastmod("2026-12-01")
+                .changefreq(Changefreq::Monthly)
+                .priority(0.8),
+        );
         let xml = sitemap.to_xml();
         assert!(xml.contains("<loc>https://example.com/</loc>"));
         assert!(xml.contains("<lastmod>2026-12-01</lastmod>"));
@@ -358,8 +354,7 @@ mod tests {
 
     #[test]
     fn escapes_ampersands_in_urls() {
-        let sitemap =
-            Sitemap::new("https://example.com").add_url("/search?q=a&lang=en");
+        let sitemap = Sitemap::new("https://example.com").add_url("/search?q=a&lang=en");
         assert!(sitemap
             .to_xml()
             .contains("<loc>https://example.com/search?q=a&amp;lang=en</loc>"));
@@ -391,7 +386,10 @@ mod tests {
     #[test]
     fn renders_a_sitemap_index() {
         let xml = SitemapIndex::new()
-            .add("https://example.com/sitemap-posts.xml", Some("2026-12-01".into()))
+            .add(
+                "https://example.com/sitemap-posts.xml",
+                Some("2026-12-01".into()),
+            )
             .add("https://example.com/sitemap-pages.xml", None)
             .to_xml();
         assert!(xml.contains("<sitemapindex"));

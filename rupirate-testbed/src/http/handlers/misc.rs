@@ -57,9 +57,10 @@ pub async fn tools() -> laravel::Result<View> {
         .day(chrono::Weekday::Tue, &["09:00-12:00", "13:00-17:00"])
         .map_err(|e| laravel::Error::msg(e.to_string()))?
         .build();
-    let open_now = hours.is_open_at(
-        NaiveDateTime::new(today, chrono::NaiveTime::from_hms_opt(10, 0, 0).unwrap()),
-    );
+    let open_now = hours.is_open_at(NaiveDateTime::new(
+        today,
+        chrono::NaiveTime::from_hms_opt(10, 0, 0).unwrap(),
+    ));
 
     let signer = UrlSigner::with_str_secret("testbed-secret-only");
     let expires = (Utc::now().timestamp() + 3600) as u64;
@@ -73,11 +74,9 @@ pub async fn tools() -> laravel::Result<View> {
         .map_err(|e| laravel::Error::msg(e.to_string()))?
         .to_svg();
 
-    let tmp = TemporaryDirectory::with_prefix("testbed-")
-        .map_err(|e| laravel::Error::msg(e.to_string()))?;
+    let tmp = TemporaryDirectory::with_prefix("testbed-").map_err(|e| laravel::Error::msg(e.to_string()))?;
     let tmp_path = tmp.path().to_path_buf();
-    tmp.delete()
-        .map_err(|e| laravel::Error::msg(e.to_string()))?;
+    tmp.delete().map_err(|e| laravel::Error::msg(e.to_string()))?;
 
     // NOTE: ray() builds a reqwest BLOCKING client; calling it directly from
     // an async handler panics when the client is dropped ("Cannot drop a
@@ -91,10 +90,13 @@ pub async fn tools() -> laravel::Result<View> {
     .await
     .map_err(|e| laravel::Error::msg(e.to_string()))?;
 
-    Ok(view("misc.tools", data! {
-        google_link, ics, christmas, us_holidays, open_now,
-        signed, verified, og_svg, tmp_path
-    }))
+    Ok(view(
+        "misc.tools",
+        data! {
+            google_link, ics, christmas, us_holidays, open_now,
+            signed, verified, og_svg, tmp_path
+        },
+    ))
 }
 
 /// GET /contact — honeypot-protected form (rupirate-honeypot).
@@ -118,13 +120,13 @@ pub async fn db_dump() -> laravel::Result<Json<serde_json::Value>> {
         .next()
         .unwrap_or("database/database.sqlite")
         .to_string();
-    let sql = laravel::task::spawn_blocking(move || {
-        SqliteDumper::new(std::path::PathBuf::from(path)).dump_to_string()
-    })
-    .await
-    .map_err(|e| laravel::Error::msg(e.to_string()))?
-    .map_err(|e| laravel::Error::msg(e.to_string()))?;
-    Ok(Json(json!({ "bytes": sql.len(), "contains_users": sql.contains("CREATE TABLE") })))
+    let sql = laravel::task::spawn_blocking(move || SqliteDumper::new(std::path::PathBuf::from(path)).dump_to_string())
+        .await
+        .map_err(|e| laravel::Error::msg(e.to_string()))?
+        .map_err(|e| laravel::Error::msg(e.to_string()))?;
+    Ok(Json(
+        json!({ "bytes": sql.len(), "contains_users": sql.contains("CREATE TABLE") }),
+    ))
 }
 
 /// GET /tools/dump-pg — Postgres dump via rupirate-db-dumper (blocking).
@@ -142,7 +144,9 @@ pub async fn db_dump_pg() -> laravel::Result<Json<serde_json::Value>> {
     .await
     .map_err(|e| laravel::Error::msg(e.to_string()))?
     .map_err(|e| laravel::Error::msg(e.to_string()))?;
-    Ok(Json(json!({ "bytes": sql.len(), "contains_notes": sql.contains("notes") })))
+    Ok(Json(
+        json!({ "bytes": sql.len(), "contains_notes": sql.contains("notes") }),
+    ))
 }
 
 /// GET /tools/dump-mysql — MySQL dump via rupirate-db-dumper (blocking).
@@ -160,7 +164,9 @@ pub async fn db_dump_mysql() -> laravel::Result<Json<serde_json::Value>> {
     .await
     .map_err(|e| laravel::Error::msg(e.to_string()))?
     .map_err(|e| laravel::Error::msg(e.to_string()))?;
-    Ok(Json(json!({ "bytes": sql.len(), "contains_notes": sql.contains("notes") })))
+    Ok(Json(
+        json!({ "bytes": sql.len(), "contains_notes": sql.contains("notes") }),
+    ))
 }
 
 /// GET /tools/ssl — check the TLS certificate of a host (blocking network).
@@ -185,14 +191,11 @@ pub async fn ssl_check() -> laravel::Result<Json<serde_json::Value>> {
 /// (DER fixture) with rupirate-ssl-certificate. Exercises Certificate parsing
 /// (validity, expiry, domain match) over HTTP without a live handshake.
 pub async fn ssl_check_local() -> laravel::Result<Json<serde_json::Value>> {
-    let der = laravel::task::spawn_blocking(|| {
-        std::fs::read("services/localhost-cert.der")
-    })
-    .await
-    .map_err(|e| laravel::Error::msg(e.to_string()))?
-    .map_err(|e| laravel::Error::msg(e.to_string()))?;
-    let cert = rupirate_ssl_certificate::Certificate::from_der(&der)
+    let der = laravel::task::spawn_blocking(|| std::fs::read("services/localhost-cert.der"))
+        .await
+        .map_err(|e| laravel::Error::msg(e.to_string()))?
         .map_err(|e| laravel::Error::msg(e.to_string()))?;
+    let cert = rupirate_ssl_certificate::Certificate::from_der(&der).map_err(|e| laravel::Error::msg(e.to_string()))?;
     Ok(Json(json!({
         "valid": cert.is_valid(),
         "expired": cert.is_expired(),
@@ -205,11 +208,9 @@ pub async fn ssl_check_local() -> laravel::Result<Json<serde_json::Value>> {
 /// GET /tools/screenshot — Browsershot screenshot of the blog (needs Chrome).
 pub async fn screenshot() -> laravel::Result<Json<serde_json::Value>> {
     let out = std::env::temp_dir().join("testbed-screenshot.png");
-    let result = laravel::task::spawn_blocking(move || {
-        Browsershot::url("http://127.0.0.1:8000/blog").screenshot(&out)
-    })
-    .await
-    .map_err(|e| laravel::Error::msg(e.to_string()))?;
+    let result = laravel::task::spawn_blocking(move || Browsershot::url("http://127.0.0.1:8000/blog").screenshot(&out))
+        .await
+        .map_err(|e| laravel::Error::msg(e.to_string()))?;
     match result {
         Ok(path) => Ok(Json(json!({ "ok": true, "path": path.to_string_lossy() }))),
         Err(e) => Ok(Json(json!({ "ok": false, "error": e.to_string() }))),
@@ -217,9 +218,7 @@ pub async fn screenshot() -> laravel::Result<Json<serde_json::Value>> {
 }
 
 /// GET /tools/pdf — Chrome PDF of the blog (rupirate-pdf, needs Chrome).
-pub async fn chrome_pdf(
-    renderer: Inject<PdfRenderer>,
-) -> laravel::Result<Json<serde_json::Value>> {
+pub async fn chrome_pdf(renderer: Inject<PdfRenderer>) -> laravel::Result<Json<serde_json::Value>> {
     match renderer
         .url("http://127.0.0.1:8000/blog")
         .paper_size("A4")
@@ -233,11 +232,9 @@ pub async fn chrome_pdf(
 
 /// GET /tools/lighthouse — Lighthouse audit of the blog (needs Chrome).
 pub async fn lighthouse() -> laravel::Result<Json<serde_json::Value>> {
-    let result = laravel::task::spawn_blocking(|| {
-        Lighthouse::new().url("http://127.0.0.1:8000/blog").run()
-    })
-    .await
-    .map_err(|e| laravel::Error::msg(e.to_string()))?;
+    let result = laravel::task::spawn_blocking(|| Lighthouse::new().url("http://127.0.0.1:8000/blog").run())
+        .await
+        .map_err(|e| laravel::Error::msg(e.to_string()))?;
     match result {
         Ok(report) => Ok(Json(json!({
             "ok": true,

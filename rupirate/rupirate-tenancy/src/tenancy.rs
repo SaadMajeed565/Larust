@@ -181,7 +181,11 @@ impl Tenancy {
     /// Run `future` as a tenant: initialize it, then swap the default
     /// connection to the tenant's database for the future (models and the
     /// query builder included).
-    pub async fn run_as<F: Future>(&self, tenant: &Tenant, future: F) -> laravel::Result<F::Output> {
+    pub async fn run_as<F: Future>(
+        &self,
+        tenant: &Tenant,
+        future: F,
+    ) -> laravel::Result<F::Output> {
         self.initialize(tenant).await?;
         let name = self.connection_name(tenant);
         Ok(db::using_connection(name, future).await)

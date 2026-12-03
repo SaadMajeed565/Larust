@@ -28,6 +28,5 @@ pub async fn show(post: Post) -> laravel::Result<View> {
         .author(Thing::new("Person").set("name", "Testbed Author"))
         .publisher(Thing::new("Organization").set("name", "Rupirate Testbed"))
         .to_script_tag();
-    Ok(view("blog.show", data! { post, title_en, schema })
-        .with_html("body_html", body_html))
+    Ok(view("blog.show", data! { post, title_en, schema }).with_html("body_html", body_html))
 }

@@ -24,6 +24,8 @@ impl ServiceProvider for ExcelServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.singleton(|app| async move { Ok(Excel::new(app.config().section::<ExcelConfig>().clone())) });
+        app.singleton(|app| async move {
+            Ok(Excel::new(app.config().section::<ExcelConfig>().clone()))
+        });
     }
 }

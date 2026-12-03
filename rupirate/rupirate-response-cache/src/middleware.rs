@@ -56,12 +56,7 @@ pub async fn cache_response(
                 .headers
                 .iter()
                 .filter(|(name, _)| name.as_str() != "set-cookie")
-                .map(|(name, value)| {
-                    (
-                        name.to_string(),
-                        value.to_str().unwrap_or("").to_string(),
-                    )
-                })
+                .map(|(name, value)| (name.to_string(), value.to_str().unwrap_or("").to_string()))
                 .collect(),
             body: bytes.to_vec(),
         };
@@ -72,14 +67,14 @@ pub async fn cache_response(
     }
 
     if cache.adds_cache_header() {
-        parts.headers.insert(
-            "x-cache",
-            http::header::HeaderValue::from_static("MISS"),
-        );
+        parts
+            .headers
+            .insert("x-cache", http::header::HeaderValue::from_static("MISS"));
     }
-    Ok(Response::from_http(
-        http::Response::from_parts(parts, Body::from(bytes)),
-    ))
+    Ok(Response::from_http(http::Response::from_parts(
+        parts,
+        Body::from(bytes),
+    )))
 }
 
 fn restore(cached: CachedResponse, cache: &ResponseCache) -> Response {

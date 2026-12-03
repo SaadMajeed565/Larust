@@ -4,7 +4,7 @@
 use laravel::http::Download;
 
 use crate::config::ExcelConfig;
-use crate::error::{ExcelError, invalid_row};
+use crate::error::{invalid_row, ExcelError};
 use crate::spreadsheet::{Cell, Format, Row, Sheet, Spreadsheet};
 
 /// Map a spreadsheet row to your own type.
@@ -137,15 +137,22 @@ impl Excel {
     }
 
     /// A download response for an XLSX file, for a handler to return.
-    pub fn download_xlsx(&self, spreadsheet: &Spreadsheet, filename: &str) -> Result<Download, ExcelError> {
+    pub fn download_xlsx(
+        &self,
+        spreadsheet: &Spreadsheet,
+        filename: &str,
+    ) -> Result<Download, ExcelError> {
         let bytes = self.write_xlsx(spreadsheet)?;
-        Ok(Download::new(filename, bytes).content_type(
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ))
+        Ok(Download::new(filename, bytes)
+            .content_type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
     }
 
     /// A download response for a CSV file, for a handler to return.
-    pub fn download_csv(&self, spreadsheet: &Spreadsheet, filename: &str) -> Result<Download, ExcelError> {
+    pub fn download_csv(
+        &self,
+        spreadsheet: &Spreadsheet,
+        filename: &str,
+    ) -> Result<Download, ExcelError> {
         let bytes = self.write_csv(spreadsheet)?;
         Ok(Download::new(filename, bytes).content_type("text/csv"))
     }
@@ -214,13 +221,22 @@ impl Excel {
         let mut base = usize::from(self.csv_has_headers);
         for record in reader.records() {
             let record = record?;
-            chunk_rows.push(record.iter().map(|field| Cell::Text(field.to_owned())).collect());
+            chunk_rows.push(
+                record
+                    .iter()
+                    .map(|field| Cell::Text(field.to_owned()))
+                    .collect(),
+            );
             processed += 1;
             if chunk_rows.len() >= chunk_size {
                 let rows: Vec<Row<'_>> = chunk_rows
                     .iter()
                     .enumerate()
-                    .map(|(offset, cells)| Row { cells, headings: headings.clone(), index: base + offset })
+                    .map(|(offset, cells)| Row {
+                        cells,
+                        headings: headings.clone(),
+                        index: base + offset,
+                    })
                     .collect();
                 on_chunk(rows)?;
                 chunk_rows.clear();
@@ -231,7 +247,11 @@ impl Excel {
             let rows: Vec<Row<'_>> = chunk_rows
                 .iter()
                 .enumerate()
-                .map(|(offset, cells)| Row { cells, headings: headings.clone(), index: base + offset })
+                .map(|(offset, cells)| Row {
+                    cells,
+                    headings: headings.clone(),
+                    index: base + offset,
+                })
                 .collect();
             on_chunk(rows)?;
         }
@@ -295,14 +315,25 @@ mod tests {
     }
 
     fn config() -> ExcelConfig {
-        ExcelConfig { chunk_size: 2, delimiter: ",".into(), has_headers: true, xlsx_has_headers: true }
+        ExcelConfig {
+            chunk_size: 2,
+            delimiter: ",".into(),
+            has_headers: true,
+            xlsx_has_headers: true,
+        }
     }
 
     #[test]
     fn typed_rows_round_trip() {
         let users = vec![
-            User { name: "Taylor".into(), age: 30 },
-            User { name: "Abigail".into(), age: 25 },
+            User {
+                name: "Taylor".into(),
+                age: 30,
+            },
+            User {
+                name: "Abigail".into(),
+                age: 25,
+            },
         ];
         let sheet = from_typed_rows("Users", &users);
         let excel = Excel::new(config());
@@ -314,11 +345,8 @@ mod tests {
 
     #[test]
     fn chunked_xlsx_import_counts_rows() {
-        let sheet = Spreadsheet::from_rows(
-            "Data",
-            ["n"],
-            (0..7).map(|n| vec![Cell::Number(n as f64)]),
-        );
+        let sheet =
+            Spreadsheet::from_rows("Data", ["n"], (0..7).map(|n| vec![Cell::Number(n as f64)]));
         let bytes = sheet.to_xlsx_bytes().unwrap();
         let excel = Excel::new(config());
         let mut sizes = Vec::new();

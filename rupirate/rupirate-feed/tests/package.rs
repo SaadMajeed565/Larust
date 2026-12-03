@@ -1,6 +1,6 @@
 use chrono::{TimeZone, Utc};
-use laravel::Application;
 use laravel::testing::MakesHttpRequests;
+use laravel::Application;
 use rupirate_feed::{Feed, FeedItem, FeedRegistry, FeedServiceProvider};
 
 /// Minimal test application: testing env and the feed provider.

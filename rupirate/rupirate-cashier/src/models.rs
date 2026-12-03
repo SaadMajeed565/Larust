@@ -153,7 +153,10 @@ pub struct PriceRecurring {
 impl Subscription {
     /// Whether the subscription is current: active or trialing.
     pub fn active(&self) -> bool {
-        matches!(self.status, SubscriptionStatus::Active | SubscriptionStatus::Trialing)
+        matches!(
+            self.status,
+            SubscriptionStatus::Active | SubscriptionStatus::Trialing
+        )
     }
 
     /// Whether the subscription is in its trial period.
@@ -174,7 +177,8 @@ impl Subscription {
 
     /// Whether the subscription has ended.
     pub fn ended(&self) -> bool {
-        self.ended_at.is_some() || self.status == SubscriptionStatus::Canceled && self.current_period_end <= now()
+        self.ended_at.is_some()
+            || self.status == SubscriptionStatus::Canceled && self.current_period_end <= now()
     }
 
     /// Whether the latest payment failed and Stripe is retrying.
@@ -197,7 +201,11 @@ impl Subscription {
 
     /// The ids of the prices this subscription bills, in item order.
     pub fn price_ids(&self) -> Vec<&str> {
-        self.items.data.iter().map(|item| item.price.id.as_str()).collect()
+        self.items
+            .data
+            .iter()
+            .map(|item| item.price.id.as_str())
+            .collect()
     }
 
     /// Whether the subscription bills `price_id` at all.

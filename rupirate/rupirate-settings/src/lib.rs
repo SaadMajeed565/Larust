@@ -29,5 +29,5 @@ pub mod stores;
 
 pub use config::SettingsConfig;
 pub use provider::SettingsServiceProvider;
-pub use settings::{Settings, SettingsError, validate_key};
+pub use settings::{validate_key, Settings, SettingsError};
 pub use stores::{DatabaseStore, MemoryStore, SettingsStore};

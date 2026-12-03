@@ -26,7 +26,10 @@ pub struct ActivityLogger {
 
 impl ActivityLogger {
     pub fn new(default_log: impl Into<String>, retention_days: u32) -> Self {
-        Self { default_log: default_log.into(), retention_days }
+        Self {
+            default_log: default_log.into(),
+            retention_days,
+        }
     }
 
     pub fn retention_days(&self) -> u32 {
@@ -58,7 +61,12 @@ impl ActivityLogger {
     }
 
     /// Activities performed on one model, newest first.
-    pub async fn activities_for(&self, subject_type: &str, subject_id: i64, limit: i64) -> laravel::Result<Vec<Activity>> {
+    pub async fn activities_for(
+        &self,
+        subject_type: &str,
+        subject_id: i64,
+        limit: i64,
+    ) -> laravel::Result<Vec<Activity>> {
         db::query!(
             "SELECT id, log_name, description, subject_type, subject_id, causer_type, causer_id, properties, event, created_at, updated_at FROM activity_log WHERE subject_type = {subject_type} AND subject_id = {subject_id} ORDER BY id DESC LIMIT {limit}"
         )
@@ -67,7 +75,12 @@ impl ActivityLogger {
     }
 
     /// Activities caused by one model (usually a user), newest first.
-    pub async fn activities_by(&self, causer_type: &str, causer_id: i64, limit: i64) -> laravel::Result<Vec<Activity>> {
+    pub async fn activities_by(
+        &self,
+        causer_type: &str,
+        causer_id: i64,
+        limit: i64,
+    ) -> laravel::Result<Vec<Activity>> {
         db::query!(
             "SELECT id, log_name, description, subject_type, subject_id, causer_type, causer_id, properties, event, created_at, updated_at FROM activity_log WHERE causer_type = {causer_type} AND causer_id = {causer_id} ORDER BY id DESC LIMIT {limit}"
         )
@@ -81,16 +94,16 @@ impl ActivityLogger {
         // Compare epoch seconds in Rust so the cleanup works the same on
         // every database driver.
         let cutoff = laravel::now().timestamp().as_second() - self.retention_days as i64 * 86_400;
-        let rows = db::query!(
-            "SELECT id, created_at FROM activity_log"
-        )
-        .select_as::<ActivityAge>()
-        .await?;
+        let rows = db::query!("SELECT id, created_at FROM activity_log")
+            .select_as::<ActivityAge>()
+            .await?;
         let mut deleted = 0u64;
         for row in rows {
             if row.created_at.as_second() < cutoff {
                 let id = row.id;
-                deleted += db::query!("DELETE FROM activity_log WHERE id = {id}").delete().await?;
+                deleted += db::query!("DELETE FROM activity_log WHERE id = {id}")
+                    .delete()
+                    .await?;
             }
         }
         Ok(deleted)
@@ -148,7 +161,9 @@ impl<'a> LogEntry<'a> {
     }
 
     pub async fn save(self) -> laravel::Result<Activity> {
-        let log_name = self.log_name.unwrap_or_else(|| self.logger.default_log.clone());
+        let log_name = self
+            .log_name
+            .unwrap_or_else(|| self.logger.default_log.clone());
         let now = laravel::now().timestamp();
         let properties = self.properties.map(|p| p.to_string());
         let (description, subject_type, subject_id, causer_type, causer_id, event) = (

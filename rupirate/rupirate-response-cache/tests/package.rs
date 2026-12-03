@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use laravel::Application;
-use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::container::Inject;
+use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
+use laravel::Application;
 use rupirate_response_cache::{
     cache_response, ResponseCache, ResponseCacheConfig, ResponseCacheServiceProvider,
 };

@@ -1,5 +1,5 @@
-use laravel::Application;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
+use laravel::Application;
 use rupirate_sitemap::{Sitemap, SitemapConfig, SitemapServiceProvider, Url};
 
 /// Minimal test application: testing env + the sitemap provider.
@@ -48,20 +48,14 @@ async fn generate_command_writes_the_file(app: Application) {
     sitemap.add_url_mut("/");
     sitemap.add_url_mut("/about");
 
-    let dir = std::env::temp_dir().join(format!(
-        "rupirate-sitemap-test-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("rupirate-sitemap-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let output = dir.join("sitemap.xml");
-    app.command(&format!(
-        "sitemap:generate --output {}",
-        output.display()
-    ))
-    .await
-    .assert_successful()
-    .assert_error_output_contains("Sitemap written");
+    app.command(&format!("sitemap:generate --output {}", output.display()))
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Sitemap written");
 
     let xml = std::fs::read_to_string(&output).unwrap();
     assert!(xml.contains("<loc>http://localhost/</loc>"));

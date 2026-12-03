@@ -67,8 +67,8 @@ pub const STOPWORDS: &[&str] = &[
     "a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "for", "with", "at", "by",
     "from", "is", "are", "was", "were", "be", "been", "it", "its", "this", "that", "these",
     "those", "as", "if", "then", "than", "so", "such", "no", "not", "do", "does", "did", "can",
-    "could", "will", "would", "should", "i", "you", "he", "she", "we", "they", "my", "your",
-    "his", "her", "our", "their",
+    "could", "will", "would", "should", "i", "you", "he", "she", "we", "they", "my", "your", "his",
+    "her", "our", "their",
 ];
 
 /// Split text into lowercase terms, dropping stopwords and short terms.
@@ -191,7 +191,9 @@ impl SiteSearch {
                 postings.remove(id);
             }
             index.title_terms.retain(|_, postings| !postings.is_empty());
-            index.content_terms.retain(|_, postings| !postings.is_empty());
+            index
+                .content_terms
+                .retain(|_, postings| !postings.is_empty());
         }
         existed
     }
@@ -204,7 +206,11 @@ impl SiteSearch {
 
     /// Number of indexed documents.
     pub fn len(&self) -> usize {
-        self.index.read().unwrap_or_else(|e| e.into_inner()).documents.len()
+        self.index
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .documents
+            .len()
     }
 
     /// `true` when the index holds no documents.
@@ -249,13 +255,10 @@ impl SiteSearch {
             .into_iter()
             .filter(|(id, _)| matched_terms.get(id).copied().unwrap_or(0) >= terms.len())
             .filter_map(|(id, score)| {
-                index
-                    .documents
-                    .get(&id)
-                    .map(|document| SearchResult {
-                        document: document.clone(),
-                        score,
-                    })
+                index.documents.get(&id).map(|document| SearchResult {
+                    document: document.clone(),
+                    score,
+                })
             })
             .collect();
         // Best score first; ties broken by title for determinism.
@@ -273,7 +276,7 @@ impl SiteSearch {
         let index = self.index.read().unwrap_or_else(|e| e.into_inner());
         let docs: Vec<&Document> = index.documents.values().collect();
         let json = serde_json::to_string_pretty(&docs)
-            .map_err(std::io::Error::other)?;
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         if let Some(parent) = path.as_ref().parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)?;
@@ -287,7 +290,7 @@ impl SiteSearch {
     pub fn load_from_file(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
         let json = std::fs::read_to_string(path)?;
         let docs: Vec<Document> = serde_json::from_str(&json)
-            .map_err(std::io::Error::other)?;
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         self.clear();
         self.index_items(docs);
         Ok(())
@@ -300,12 +303,18 @@ mod tests {
 
     fn search() -> SiteSearch {
         let search = SiteSearch::new();
-        search.index(
-            Document::new("1", "Rust basics", "Learn the Rust language from scratch.", "/rust"),
-        );
-        search.index(
-            Document::new("2", "Laravel Rust", "Laravel, now in Rust, with routing.", "/laravel"),
-        );
+        search.index(Document::new(
+            "1",
+            "Rust basics",
+            "Learn the Rust language from scratch.",
+            "/rust",
+        ));
+        search.index(Document::new(
+            "2",
+            "Laravel Rust",
+            "Laravel, now in Rust, with routing.",
+            "/laravel",
+        ));
         search.index(Document::new(
             "3",
             "Cooking",
@@ -317,7 +326,10 @@ mod tests {
 
     #[test]
     fn tokenize_drops_stopwords_and_short_terms() {
-        assert_eq!(tokenize("The quick brown fox", 2), vec!["quick", "brown", "fox"]);
+        assert_eq!(
+            tokenize("The quick brown fox", 2),
+            vec!["quick", "brown", "fox"]
+        );
         assert_eq!(tokenize("a I x", 2), Vec::<String>::new());
     }
 
@@ -344,16 +356,19 @@ mod tests {
         assert!(search.remove("2"));
         assert!(!search.remove("2"));
         assert_eq!(search.search("laravel").len(), 0);
-        search.index(Document::new("2", "Laravel Rust", "Back again.", "/laravel"));
+        search.index(Document::new(
+            "2",
+            "Laravel Rust",
+            "Back again.",
+            "/laravel",
+        ));
         assert_eq!(search.search("laravel").len(), 1);
     }
 
     #[test]
     fn save_and_load_round_trip() {
-        let dir = std::env::temp_dir().join(format!(
-            "rupirate-site-search-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("rupirate-site-search-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("index.json");

@@ -2,10 +2,16 @@
 //! [`StripeClient`] with the package's configuration and the fluent calls
 //! Cashier is known for.
 
+use std::time::Duration;
+
+use laravel::cache;
+use laravel::time::ExactDuration;
+use serde_json::Value as Json;
+
 use crate::config::CashierConfig;
 use crate::models::{CheckoutSession, Customer, Invoice, PortalSession, Subscription};
 use crate::stripe::StripeClient;
-use crate::webhook::{WebhookEvent, WebhookReceived, verify_and_parse};
+use crate::webhook::{verify_and_parse, WebhookEvent, WebhookReceived};
 
 /// Billing for one application: customers, subscriptions, Checkout, the
 /// billing portal, invoices, and webhooks — all on Stripe.
@@ -44,7 +50,11 @@ impl Cashier {
     // -- Customers ---------------------------------------------------------
 
     /// Create a Stripe customer with an email and a name.
-    pub async fn create_customer(&self, email: &str, name: Option<&str>) -> laravel::Result<Customer> {
+    pub async fn create_customer(
+        &self,
+        email: &str,
+        name: Option<&str>,
+    ) -> laravel::Result<Customer> {
         self.client.create_customer(email, name).await
     }
 
@@ -56,7 +66,9 @@ impl Cashier {
                 "the billable record has no email, so Stripe can't take it as a customer",
             ));
         };
-        self.client.create_customer(email, billable.billable_name()).await
+        self.client
+            .create_customer(email, billable.billable_name())
+            .await
     }
 
     /// Retrieve a customer by id.
@@ -67,7 +79,11 @@ impl Cashier {
     // -- Subscriptions -----------------------------------------------------
 
     /// Subscribe `customer_id` to `price_id`, one seat, no trial.
-    pub async fn subscribe(&self, customer_id: &str, price_id: &str) -> laravel::Result<Subscription> {
+    pub async fn subscribe(
+        &self,
+        customer_id: &str,
+        price_id: &str,
+    ) -> laravel::Result<Subscription> {
         self.client
             .create_subscription(customer_id, price_id, 1, None)
             .await
@@ -99,11 +115,16 @@ impl Cashier {
         subscription_id: &str,
         at_period_end: bool,
     ) -> laravel::Result<Subscription> {
-        self.client.cancel_subscription(subscription_id, at_period_end).await
+        self.client
+            .cancel_subscription(subscription_id, at_period_end)
+            .await
     }
 
     /// Resume a subscription cancelled at period end, so it bills again.
-    pub async fn resume_subscription(&self, subscription_id: &str) -> laravel::Result<Subscription> {
+    pub async fn resume_subscription(
+        &self,
+        subscription_id: &str,
+    ) -> laravel::Result<Subscription> {
         self.client.resume_subscription(subscription_id).await
     }
 
@@ -113,7 +134,9 @@ impl Cashier {
         subscription: &Subscription,
         price_id: &str,
     ) -> laravel::Result<Subscription> {
-        self.client.swap_subscription_price(subscription, price_id).await
+        self.client
+            .swap_subscription_price(subscription, price_id)
+            .await
     }
 
     /// Change how many seats a subscription bills.
@@ -122,7 +145,9 @@ impl Cashier {
         subscription: &Subscription,
         quantity: i64,
     ) -> laravel::Result<Subscription> {
-        self.client.set_subscription_quantity(subscription, quantity).await
+        self.client
+            .set_subscription_quantity(subscription, quantity)
+            .await
     }
 
     // -- Checkout and the billing portal -----------------------------------
@@ -150,7 +175,9 @@ impl Cashier {
         customer_id: &str,
         return_url: &str,
     ) -> laravel::Result<PortalSession> {
-        self.client.create_portal_session(customer_id, return_url).await
+        self.client
+            .create_portal_session(customer_id, return_url)
+            .await
     }
 
     // -- Invoices ----------------------------------------------------------
@@ -165,9 +192,44 @@ impl Cashier {
     /// Verify a webhook's signature, parse it, and dispatch it as a
     /// [`WebhookReceived`] framework event for the app's listeners. This is
     /// what the built-in `POST /stripe/webhook` route calls.
-    pub async fn handle_webhook(&self, payload: &[u8], signature: &str) -> laravel::Result<WebhookEvent> {
-        let event = verify_and_parse(payload, signature, &self.config.webhook_secret, self.config.webhook_tolerance)?;
-        laravel::event::dispatch(WebhookReceived { event: event.clone() }).await?;
+    pub async fn handle_webhook(
+        &self,
+        payload: &[u8],
+        signature: &str,
+    ) -> laravel::Result<WebhookEvent> {
+        let event = verify_and_parse(
+            payload,
+            signature,
+            &self.config.webhook_secret,
+            self.config.webhook_tolerance,
+        )?;
+
+        // Stripe retries delivery, so the same verified event must not be
+        // dispatched twice. `cache::add` is atomic, which also stops two
+        // concurrent retries from both running side effects.
+        let value: Json = serde_json::from_slice(payload)?;
+        let key = value
+            .get("id")
+            .and_then(Json::as_str)
+            .filter(|id| !id.is_empty())
+            .map(|id| format!("cashier:webhook:{id}"));
+        if let Some(key) = &key {
+            let ttl = ExactDuration::from(Duration::from_secs(7 * 24 * 60 * 60));
+            if !cache::add(key, true, ttl).await? {
+                return Ok(event);
+            }
+        }
+
+        if let Err(error) = laravel::event::dispatch(WebhookReceived {
+            event: event.clone(),
+        })
+        .await
+        {
+            if let Some(key) = &key {
+                let _ = cache::forget(key).await;
+            }
+            return Err(error);
+        }
         Ok(event)
     }
 }

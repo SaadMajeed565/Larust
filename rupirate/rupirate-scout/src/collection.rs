@@ -12,7 +12,7 @@ use std::pin::Pin;
 
 use serde_json::Value as Json;
 
-use crate::engine::{Document, Engine, Filter, Hit, Results, Sort, passes, tokenize};
+use crate::engine::{passes, tokenize, Document, Engine, Filter, Hit, Results, Sort};
 
 /// An in-memory engine: each index is a map of keys to documents.
 #[derive(Default)]
@@ -150,7 +150,10 @@ impl Engine for CollectionEngine {
         })
     }
 
-    fn flush<'a>(&'a self, index: &'a str) -> Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + 'a>> {
+    fn flush<'a>(
+        &'a self,
+        index: &'a str,
+    ) -> Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             let mut indexes = self
                 .indexes
@@ -190,7 +193,9 @@ fn sort_cmp(left: &Json, right: &Json, sort: &[Sort]) -> std::cmp::Ordering {
         let left = left.get(&order.field);
         let right = right.get(&order.field);
         let ordering = match (left.and_then(Json::as_f64), right.and_then(Json::as_f64)) {
-            (Some(left), Some(right)) => left.partial_cmp(&right).unwrap_or(std::cmp::Ordering::Equal),
+            (Some(left), Some(right)) => left
+                .partial_cmp(&right)
+                .unwrap_or(std::cmp::Ordering::Equal),
             _ => format!("{left:?}").cmp(&format!("{right:?}")),
         };
         let ordering = if order.descending {
@@ -214,7 +219,8 @@ mod tests {
     fn doc(key: i64, title: &str, published: bool, rank: i64) -> Document {
         Document::new(
             key,
-            serde_json::from_value(json!({ "title": title, "published": published, "rank": rank })).unwrap(),
+            serde_json::from_value(json!({ "title": title, "published": published, "rank": rank }))
+                .unwrap(),
         )
     }
 
@@ -233,7 +239,10 @@ mod tests {
             .await
             .unwrap();
 
-        let found = engine.search("posts", "rust", &[], &[], 0, 10).await.unwrap();
+        let found = engine
+            .search("posts", "rust", &[], &[], 0, 10)
+            .await
+            .unwrap();
         assert_eq!(found.total, 3);
         // Three mentions beat one; the one-mention tie breaks by newest key.
         assert_eq!(found.keys(), [json!(3), json!(2), json!(1)]);
@@ -252,7 +261,14 @@ mod tests {
             .unwrap();
 
         let found = engine
-            .search("posts", "", &[Filter::new("published", Operator::Eq, true)], &[], 0, 10)
+            .search(
+                "posts",
+                "",
+                &[Filter::new("published", Operator::Eq, true)],
+                &[],
+                0,
+                10,
+            )
             .await
             .unwrap();
         assert_eq!(found.keys(), [json!(1)]);
@@ -267,11 +283,17 @@ mod tests {
     #[tokio::test]
     async fn delete_and_flush_remove_documents() {
         let engine = CollectionEngine::new();
-        engine.upsert("posts", &[doc(1, "Rust tips", true, 1)]).await.unwrap();
+        engine
+            .upsert("posts", &[doc(1, "Rust tips", true, 1)])
+            .await
+            .unwrap();
         engine.delete("posts", &[json!(1)]).await.unwrap();
         assert!(engine.documents("posts").is_empty());
 
-        engine.upsert("posts", &[doc(2, "More rust", true, 1)]).await.unwrap();
+        engine
+            .upsert("posts", &[doc(2, "More rust", true, 1)])
+            .await
+            .unwrap();
         engine.flush("posts").await.unwrap();
         assert!(engine.documents("posts").is_empty());
     }

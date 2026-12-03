@@ -1,9 +1,9 @@
 use hmac::{Hmac, KeyInit, Mac};
-use laravel::Application;
 use laravel::event;
 use laravel::http::client::{self, Request};
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
-use serde_json::{Value as Json, json};
+use laravel::Application;
+use serde_json::{json, Value as Json};
 use sha2::Sha256;
 
 use rupirate_cashier::{
@@ -109,7 +109,10 @@ async fn create_customer_and_subscribe(app: Application) {
         webhook_tolerance: 300,
     });
     let customer = cashier
-        .create_customer_for(&User { stripe_id: None, email: "taylor@example.com".to_string() })
+        .create_customer_for(&User {
+            stripe_id: None,
+            email: "taylor@example.com".to_string(),
+        })
         .await
         .unwrap();
     assert_eq!(customer.id, "cus_123");
@@ -171,7 +174,10 @@ async fn cancel_resume_and_swap(app: Application) {
 
     let subscription: rupirate_cashier::Subscription =
         serde_json::from_value(subscription_json("active", false)).unwrap();
-    cashier.swap_price(&subscription, "price_yearly").await.unwrap();
+    cashier
+        .swap_price(&subscription, "price_yearly")
+        .await
+        .unwrap();
     let swaps: Vec<Request> = http
         .sent()
         .into_iter()
@@ -212,9 +218,15 @@ async fn checkout_and_portal_sessions(app: Application) {
         )
         .await
         .unwrap();
-    assert_eq!(session.url.as_deref(), Some("https://checkout.stripe.com/pay/cs_123"));
+    assert_eq!(
+        session.url.as_deref(),
+        Some("https://checkout.stripe.com/pay/cs_123")
+    );
 
-    let portal = cashier.billing_portal("cus_123", "https://example.com/account").await.unwrap();
+    let portal = cashier
+        .billing_portal("cus_123", "https://example.com/account")
+        .await
+        .unwrap();
     assert_eq!(portal.url, "https://billing.stripe.com/session/bps_123");
 }
 
@@ -254,9 +266,9 @@ async fn stripe_errors_surface_their_message(app: Application) {
     let _http = client::fake()
         .with(
             "api.stripe.com/v1/customers",
-            client::response()
-                .status(402)
-                .json(json!({ "error": { "type": "card_error", "message": "Your card was declined." } })),
+            client::response().status(402).json(
+                json!({ "error": { "type": "card_error", "message": "Your card was declined." } }),
+            ),
         )
         .prevent_stray_requests();
 
@@ -266,19 +278,23 @@ async fn stripe_errors_surface_their_message(app: Application) {
         currency: "usd".to_string(),
         webhook_tolerance: 300,
     });
-    let error = cashier.create_customer("taylor@example.com", None).await.unwrap_err();
+    let error = cashier
+        .create_customer("taylor@example.com", None)
+        .await
+        .unwrap_err();
     assert!(error.to_string().contains("Your card was declined."));
 }
 
 #[laravel::test(app = create)]
 async fn webhook_route_verifies_dispatches_and_rejects(app: Application) {
     let events = event::fake();
-    let payload = br#"{"type":"customer.subscription.deleted","data":{"object":{"id":"sub_123","customer":"cus_123","status":"canceled","current_period_start":1,"current_period_end":2,"items":{"data":[]}}}}"#;
+    let payload = br#"{"id":"evt_test_replay","type":"customer.subscription.deleted","data":{"object":{"id":"sub_123","customer":"cus_123","status":"canceled","current_period_start":1,"current_period_end":2,"items":{"data":[]}}}}"#;
     let signature = sign(payload);
 
     app.post("/stripe/webhook")
-        .body(payload.to_vec()).header("content-type", "application/json")
-        .header("Stripe-Signature", signature)
+        .body(payload.to_vec())
+        .header("content-type", "application/json")
+        .header("Stripe-Signature", signature.clone())
         .await
         .assert_ok();
 
@@ -289,9 +305,19 @@ async fn webhook_route_verifies_dispatches_and_rejects(app: Application) {
         WebhookEvent::SubscriptionDeleted(_)
     ));
 
+    // Stripe retries must not dispatch the same verified event twice.
+    app.post("/stripe/webhook")
+        .body(payload.to_vec())
+        .header("content-type", "application/json")
+        .header("Stripe-Signature", signature)
+        .await
+        .assert_ok();
+    events.assert_dispatched_times::<WebhookReceived>(1);
+
     // A forged signature is a 400 and dispatches nothing.
     app.post("/stripe/webhook")
-        .body(payload.to_vec()).header("content-type", "application/json")
+        .body(payload.to_vec())
+        .header("content-type", "application/json")
         .header("Stripe-Signature", "t=1,v1=00")
         .await
         .assert_status(400);

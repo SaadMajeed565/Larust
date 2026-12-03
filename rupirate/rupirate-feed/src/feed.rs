@@ -66,8 +66,17 @@ pub struct Feed {
 }
 
 impl Feed {
-    pub fn new(title: impl Into<String>, description: impl Into<String>, link: impl Into<String>) -> Self {
-        Self { title: title.into(), description: description.into(), link: link.into(), items: Vec::new() }
+    pub fn new(
+        title: impl Into<String>,
+        description: impl Into<String>,
+        link: impl Into<String>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            description: description.into(),
+            link: link.into(),
+            items: Vec::new(),
+        }
     }
 
     pub fn item(mut self, item: FeedItem) -> Self {
@@ -82,12 +91,18 @@ impl Feed {
 
     /// The feed's latest update, or now when it has no items.
     pub fn updated(&self) -> DateTime<Utc> {
-        self.items.iter().map(|i| i.updated).max().unwrap_or_else(Utc::now)
+        self.items
+            .iter()
+            .map(|i| i.updated)
+            .max()
+            .unwrap_or_else(Utc::now)
     }
 
     /// Render as RSS 2.0.
     pub fn to_rss(&self) -> String {
-        let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\">\n<channel>\n");
+        let mut out = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\">\n<channel>\n",
+        );
         out.push_str(&format!(
             "<title>{}</title>\n<link>{}</link>\n<description>{}</description>\n",
             escape(&self.title),
@@ -107,7 +122,9 @@ impl Feed {
             }
             out.push_str(&format!(
                 "<pubDate>{}</pubDate>\n",
-                item.published.unwrap_or(item.updated).format("%a, %d %b %Y %H:%M:%S GMT")
+                item.published
+                    .unwrap_or(item.updated)
+                    .format("%a, %d %b %Y %H:%M:%S GMT")
             ));
             out.push_str("</item>\n");
         }
@@ -121,27 +138,45 @@ impl Feed {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n",
         );
         out.push_str(&format!("<title>{}</title>\n", escape(&self.title)));
-        out.push_str(&format!("<subtitle>{}</subtitle>\n", escape(&self.description)));
+        out.push_str(&format!(
+            "<subtitle>{}</subtitle>\n",
+            escape(&self.description)
+        ));
         out.push_str(&format!("<link href=\"{}\"/>\n", escape(&self.link)));
         out.push_str(&format!("<id>{}</id>\n", escape(&self.link)));
-        out.push_str(&format!("<updated>{}</updated>\n", self.updated().to_rfc3339()));
+        out.push_str(&format!(
+            "<updated>{}</updated>\n",
+            self.updated().to_rfc3339()
+        ));
         for item in &self.items {
             out.push_str("<entry>\n");
             out.push_str(&format!("<title>{}</title>\n", escape(&item.title)));
             out.push_str(&format!("<link href=\"{}\"/>\n", escape(&item.link)));
             out.push_str(&format!("<id>{}</id>\n", escape(&item.id)));
-            out.push_str(&format!("<updated>{}</updated>\n", item.updated.to_rfc3339()));
+            out.push_str(&format!(
+                "<updated>{}</updated>\n",
+                item.updated.to_rfc3339()
+            ));
             if let Some(published) = item.published {
-                out.push_str(&format!("<published>{}</published>\n", published.to_rfc3339()));
+                out.push_str(&format!(
+                    "<published>{}</published>\n",
+                    published.to_rfc3339()
+                ));
             }
             if let Some(summary) = &item.summary {
                 out.push_str(&format!("<summary>{}</summary>\n", escape(summary)));
             }
             if let Some(content) = &item.content {
-                out.push_str(&format!("<content type=\"html\">{}</content>\n", escape(content)));
+                out.push_str(&format!(
+                    "<content type=\"html\">{}</content>\n",
+                    escape(content)
+                ));
             }
             if let Some(author) = &item.author {
-                out.push_str(&format!("<author><name>{}</name></author>\n", escape(author)));
+                out.push_str(&format!(
+                    "<author><name>{}</name></author>\n",
+                    escape(author)
+                ));
             }
             out.push_str("</entry>\n");
         }
@@ -240,15 +275,14 @@ mod tests {
 
     fn sample() -> Feed {
         let at = Utc.with_ymd_and_hms(2026, 12, 2, 11, 5, 38).unwrap();
-        Feed::new("My Blog", "Posts & news", "https://example.com")
-            .item(
-                FeedItem::new("1", "Hello <World>", "https://example.com/hello")
-                    .summary("First & best")
-                    .content("<p>Hello</p>")
-                    .author("Taylor")
-                    .updated(at)
-                    .published(at),
-            )
+        Feed::new("My Blog", "Posts & news", "https://example.com").item(
+            FeedItem::new("1", "Hello <World>", "https://example.com/hello")
+                .summary("First & best")
+                .content("<p>Hello</p>")
+                .author("Taylor")
+                .updated(at)
+                .published(at),
+        )
     }
 
     #[test]

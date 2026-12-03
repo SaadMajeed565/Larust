@@ -73,7 +73,8 @@ impl Thing {
     /// Set a property to a list of nested entities.
     pub fn set_things(mut self, name: &str, things: Vec<Thing>) -> Self {
         let values: Vec<Value> = things.into_iter().map(|t| t.to_value()).collect();
-        self.properties.insert(name.to_string(), Value::Array(values));
+        self.properties
+            .insert(name.to_string(), Value::Array(values));
         self
     }
 
@@ -84,10 +85,7 @@ impl Thing {
             "@context".to_string(),
             Value::String("https://schema.org".to_string()),
         );
-        map.insert(
-            "@type".to_string(),
-            Value::String(self.type_name.clone()),
-        );
+        map.insert("@type".to_string(), Value::String(self.type_name.clone()));
         for (k, v) in &self.properties {
             map.insert(k.clone(), v.clone());
         }
@@ -425,8 +423,7 @@ impl BreadcrumbList {
 
     /// Add a breadcrumb item with a name and optional URL.
     pub fn item(mut self, name: impl Into<String>, url: Option<&str>) -> Self {
-        self.items
-            .push((name.into(), url.map(|u| u.to_string())));
+        self.items.push((name.into(), url.map(|u| u.to_string())));
         self
     }
 
@@ -537,8 +534,7 @@ mod tests {
         assert!(!inner.contains("<!--"), "comment breakout survived: {tag}");
         let parsed: Value = serde_json::from_str(inner).expect("escaped JSON must parse");
         assert_eq!(
-            parsed["headline"],
-            "</script><script>alert(1)</script>",
+            parsed["headline"], "</script><script>alert(1)</script>",
             "round-trip value must be unchanged"
         );
     }

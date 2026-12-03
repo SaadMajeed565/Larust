@@ -16,12 +16,18 @@ use laravel::http::{Request, Response};
 use crate::cashier::Cashier;
 
 /// Receive a Stripe webhook at `POST /stripe/webhook`.
-pub async fn stripe_webhook(cashier: Inject<Cashier>, request: Request) -> laravel::Result<Response> {
+pub async fn stripe_webhook(
+    cashier: Inject<Cashier>,
+    request: Request,
+) -> laravel::Result<Response> {
     let Some(payload) = request.content() else {
         return Err(laravel::abort_with(400, "the webhook has no body"));
     };
     let Some(signature) = request.header("Stripe-Signature") else {
-        return Err(laravel::abort_with(400, "the webhook has no Stripe-Signature header"));
+        return Err(laravel::abort_with(
+            400,
+            "the webhook has no Stripe-Signature header",
+        ));
     };
     cashier.handle_webhook(payload, signature).await?;
     Ok(Response::new("Received"))

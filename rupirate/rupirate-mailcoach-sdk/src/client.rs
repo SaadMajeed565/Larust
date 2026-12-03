@@ -22,17 +22,28 @@ pub struct Mailcoach {
 
 impl Mailcoach {
     pub fn new(token: impl Into<String>, base_url: impl Into<String>) -> Self {
-        Self { token: token.into(), base_url: base_url.into().trim_end_matches('/').to_string() }
+        Self {
+            token: token.into(),
+            base_url: base_url.into().trim_end_matches('/').to_string(),
+        }
     }
 
     fn url(&self, path: &str) -> Result<String, laravel::Error> {
         if self.token.is_empty() {
-            return Err(laravel::Error::msg("Mailcoach API token is not configured (MAILCOACH_API_TOKEN)"));
+            return Err(laravel::Error::msg(
+                "Mailcoach API token is not configured (MAILCOACH_API_TOKEN)",
+            ));
         }
         if self.base_url.is_empty() {
-            return Err(laravel::Error::msg("Mailcoach API URL is not configured (MAILCOACH_URL)"));
+            return Err(laravel::Error::msg(
+                "Mailcoach API URL is not configured (MAILCOACH_URL)",
+            ));
         }
-        Ok(format!("{}/{}", self.base_url, path.trim_start_matches('/')))
+        Ok(format!(
+            "{}/{}",
+            self.base_url,
+            path.trim_start_matches('/')
+        ))
     }
 
     async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> laravel::Result<T> {
@@ -41,8 +52,12 @@ impl Mailcoach {
             .send()
             .await
             .map_err(|e| laravel::Error::msg(e.to_string()))?;
-        let response = response.ensure_successful().map_err(|e| laravel::Error::msg(e.to_string()))?;
-        response.json::<T>().map_err(|e| laravel::Error::msg(e.to_string()))
+        let response = response
+            .ensure_successful()
+            .map_err(|e| laravel::Error::msg(e.to_string()))?;
+        response
+            .json::<T>()
+            .map_err(|e| laravel::Error::msg(e.to_string()))
     }
 
     async fn send_json<T: serde::de::DeserializeOwned>(
@@ -62,21 +77,39 @@ impl Mailcoach {
         if let Some(body) = body {
             request = request.json(body);
         }
-        let response = request.send().await.map_err(|e| laravel::Error::msg(e.to_string()))?;
-        let response = response.ensure_successful().map_err(|e| laravel::Error::msg(e.to_string()))?;
-        response.json::<T>().map_err(|e| laravel::Error::msg(e.to_string()))
+        let response = request
+            .send()
+            .await
+            .map_err(|e| laravel::Error::msg(e.to_string()))?;
+        let response = response
+            .ensure_successful()
+            .map_err(|e| laravel::Error::msg(e.to_string()))?;
+        response
+            .json::<T>()
+            .map_err(|e| laravel::Error::msg(e.to_string()))
     }
 
     /// Follow a `Paginated` response's `links.next` URL.
-    pub async fn next_page<T: serde::de::DeserializeOwned + Default>(&self, page: &Paginated<T>) -> laravel::Result<Option<Paginated<T>>> {
-        let Some(next) = page.next_url() else { return Ok(None) };
+    pub async fn next_page<T: serde::de::DeserializeOwned + Default>(
+        &self,
+        page: &Paginated<T>,
+    ) -> laravel::Result<Option<Paginated<T>>> {
+        let Some(next) = page.next_url() else {
+            return Ok(None);
+        };
         let response = client::get(next.to_string())
             .token(&self.token)
             .send()
             .await
             .map_err(|e| laravel::Error::msg(e.to_string()))?;
-        let response = response.ensure_successful().map_err(|e| laravel::Error::msg(e.to_string()))?;
-        Ok(Some(response.json::<Paginated<T>>().map_err(|e| laravel::Error::msg(e.to_string()))?))
+        let response = response
+            .ensure_successful()
+            .map_err(|e| laravel::Error::msg(e.to_string()))?;
+        Ok(Some(
+            response
+                .json::<Paginated<T>>()
+                .map_err(|e| laravel::Error::msg(e.to_string()))?,
+        ))
     }
 
     // -- Email lists ------------------------------------------------------
@@ -101,13 +134,17 @@ impl Mailcoach {
 
     /// Update an email list by UUID.
     pub async fn update_email_list(&self, uuid: &str, fields: Value) -> laravel::Result<EmailList> {
-        let single: Single<EmailList> = self.send_json("PUT", &format!("email-lists/{uuid}"), Some(fields)).await?;
+        let single: Single<EmailList> = self
+            .send_json("PUT", &format!("email-lists/{uuid}"), Some(fields))
+            .await?;
         Ok(single.data)
     }
 
     /// Delete an email list by UUID.
     pub async fn delete_email_list(&self, uuid: &str) -> laravel::Result<()> {
-        let _: Value = self.send_json("DELETE", &format!("email-lists/{uuid}"), None).await?;
+        let _: Value = self
+            .send_json("DELETE", &format!("email-lists/{uuid}"), None)
+            .await?;
         Ok(())
     }
 
@@ -115,7 +152,8 @@ impl Mailcoach {
 
     /// All subscribers of an email list.
     pub async fn subscribers(&self, list_uuid: &str) -> laravel::Result<Paginated<Subscriber>> {
-        self.get(&format!("email-lists/{list_uuid}/subscribers")).await
+        self.get(&format!("email-lists/{list_uuid}/subscribers"))
+            .await
     }
 
     /// One subscriber by UUID.
@@ -126,45 +164,73 @@ impl Mailcoach {
 
     /// Subscribe (or update) an address on a list. `fields` needs at least
     /// `{"email": "..."}`.
-    pub async fn create_subscriber(&self, list_uuid: &str, fields: Value) -> laravel::Result<Subscriber> {
-        let single: Single<Subscriber> = self.send_json("POST", &format!("email-lists/{list_uuid}/subscribers"), Some(fields)).await?;
+    pub async fn create_subscriber(
+        &self,
+        list_uuid: &str,
+        fields: Value,
+    ) -> laravel::Result<Subscriber> {
+        let single: Single<Subscriber> = self
+            .send_json(
+                "POST",
+                &format!("email-lists/{list_uuid}/subscribers"),
+                Some(fields),
+            )
+            .await?;
         Ok(single.data)
     }
 
     /// Update a subscriber by UUID.
-    pub async fn update_subscriber(&self, uuid: &str, fields: Value) -> laravel::Result<Subscriber> {
-        let single: Single<Subscriber> = self.send_json("PATCH", &format!("subscribers/{uuid}"), Some(fields)).await?;
+    pub async fn update_subscriber(
+        &self,
+        uuid: &str,
+        fields: Value,
+    ) -> laravel::Result<Subscriber> {
+        let single: Single<Subscriber> = self
+            .send_json("PATCH", &format!("subscribers/{uuid}"), Some(fields))
+            .await?;
         Ok(single.data)
     }
 
     /// Confirm a subscriber by UUID.
     pub async fn confirm_subscriber(&self, uuid: &str) -> laravel::Result<Subscriber> {
-        let single: Single<Subscriber> = self.send_json("POST", &format!("subscribers/{uuid}/confirm"), None).await?;
+        let single: Single<Subscriber> = self
+            .send_json("POST", &format!("subscribers/{uuid}/confirm"), None)
+            .await?;
         Ok(single.data)
     }
 
     /// Unsubscribe a subscriber by UUID.
     pub async fn unsubscribe_subscriber(&self, uuid: &str) -> laravel::Result<Subscriber> {
-        let single: Single<Subscriber> = self.send_json("POST", &format!("subscribers/{uuid}/unsubscribe"), None).await?;
+        let single: Single<Subscriber> = self
+            .send_json("POST", &format!("subscribers/{uuid}/unsubscribe"), None)
+            .await?;
         Ok(single.data)
     }
 
     /// Resubscribe a subscriber by UUID.
     pub async fn resubscribe_subscriber(&self, uuid: &str) -> laravel::Result<Subscriber> {
-        let single: Single<Subscriber> = self.send_json("POST", &format!("subscribers/{uuid}/resubscribe"), None).await?;
+        let single: Single<Subscriber> = self
+            .send_json("POST", &format!("subscribers/{uuid}/resubscribe"), None)
+            .await?;
         Ok(single.data)
     }
 
     /// Delete a subscriber by UUID.
     pub async fn delete_subscriber(&self, uuid: &str) -> laravel::Result<()> {
-        let _: Value = self.send_json("DELETE", &format!("subscribers/{uuid}"), None).await?;
+        let _: Value = self
+            .send_json("DELETE", &format!("subscribers/{uuid}"), None)
+            .await?;
         Ok(())
     }
 
     /// Add tags to a subscriber.
     pub async fn add_tags(&self, uuid: &str, tags: &[&str]) -> laravel::Result<Subscriber> {
         let single: Single<Subscriber> = self
-            .send_json("POST", &format!("subscribers/{uuid}/add-tags"), Some(serde_json::json!({ "tags": tags })))
+            .send_json(
+                "POST",
+                &format!("subscribers/{uuid}/add-tags"),
+                Some(serde_json::json!({ "tags": tags })),
+            )
             .await?;
         Ok(single.data)
     }
@@ -172,7 +238,11 @@ impl Mailcoach {
     /// Remove tags from a subscriber.
     pub async fn remove_tags(&self, uuid: &str, tags: &[&str]) -> laravel::Result<Subscriber> {
         let single: Single<Subscriber> = self
-            .send_json("POST", &format!("subscribers/{uuid}/remove-tags"), Some(serde_json::json!({ "tags": tags })))
+            .send_json(
+                "POST",
+                &format!("subscribers/{uuid}/remove-tags"),
+                Some(serde_json::json!({ "tags": tags })),
+            )
             .await?;
         Ok(single.data)
     }
@@ -199,28 +269,40 @@ impl Mailcoach {
 
     /// Update a campaign draft by UUID.
     pub async fn update_campaign(&self, uuid: &str, fields: Value) -> laravel::Result<Campaign> {
-        let single: Single<Campaign> = self.send_json("PUT", &format!("campaigns/{uuid}"), Some(fields)).await?;
+        let single: Single<Campaign> = self
+            .send_json("PUT", &format!("campaigns/{uuid}"), Some(fields))
+            .await?;
         Ok(single.data)
     }
 
     /// Send a test of a campaign to an email address.
     pub async fn send_test_campaign(&self, uuid: &str, email: &str) -> laravel::Result<()> {
         let _: Value = self
-            .send_json("POST", &format!("campaigns/{uuid}/send-test"), Some(serde_json::json!({ "email": email })))
+            .send_json(
+                "POST",
+                &format!("campaigns/{uuid}/send-test"),
+                Some(serde_json::json!({ "email": email })),
+            )
             .await?;
         Ok(())
     }
 
     /// Send a campaign to its real audience.
     pub async fn send_campaign(&self, uuid: &str) -> laravel::Result<()> {
-        let _: Value = self.send_json("POST", &format!("campaigns/{uuid}/send"), None).await?;
+        let _: Value = self
+            .send_json("POST", &format!("campaigns/{uuid}/send"), None)
+            .await?;
         Ok(())
     }
 
     // -- Automations ------------------------------------------------------
 
     /// Trigger an automation for the given subscriber UUIDs.
-    pub async fn trigger_automation(&self, uuid: &str, subscriber_uuids: &[&str]) -> laravel::Result<()> {
+    pub async fn trigger_automation(
+        &self,
+        uuid: &str,
+        subscriber_uuids: &[&str],
+    ) -> laravel::Result<()> {
         let _: Value = self
             .send_json(
                 "POST",

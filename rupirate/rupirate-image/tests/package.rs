@@ -63,7 +63,10 @@ fn config_reads_env() {
     assert_eq!(config.default_format(), Format::WebP);
     assert_eq!(config.jpeg_quality(), 42);
     assert_eq!(Format::from_name("JPG"), Some(Format::Jpeg { quality: 90 }));
-    assert_eq!(Format::from_path("photo.jpeg"), Some(Format::Jpeg { quality: 90 }));
+    assert_eq!(
+        Format::from_path("photo.jpeg"),
+        Some(Format::Jpeg { quality: 90 })
+    );
     assert_eq!(Format::from_name("tiff"), None);
 }
 

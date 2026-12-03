@@ -1,5 +1,5 @@
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
+use laravel::Application;
 use rupirate_translatable::{
     HasTranslations, TranslatableConfig, TranslatableFields, TranslatableService,
     TranslatableServiceProvider, Translations,

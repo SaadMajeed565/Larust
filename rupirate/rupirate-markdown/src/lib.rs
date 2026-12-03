@@ -9,5 +9,5 @@ pub mod markdown;
 pub mod provider;
 
 pub use config::MarkdownConfig;
-pub use markdown::{Markdown, to_html};
+pub use markdown::{to_html, Markdown};
 pub use provider::MarkdownServiceProvider;

@@ -48,4 +48,6 @@ pub use provider::SocialiteServiceProvider;
 pub use socialite::{ProfileResponse, Socialite};
 
 /// The framework's social login types, re-exported for convenience.
-pub use laravel::auth::social::{Driver, Error as SocialError, Provider, Token, User as SocialUser};
+pub use laravel::auth::social::{
+    Driver, Error as SocialError, Provider, Token, User as SocialUser,
+};

@@ -51,7 +51,9 @@ async fn service_decodes_and_validates(app: Application) {
     // ...but the object itself knows it's invalid.
     assert!(bad.validate().is_err());
     // And the service validates raw values directly.
-    assert!(service.validate(&json!({"name": "Simon"}), &UserData::rules()).is_err());
+    assert!(service
+        .validate(&json!({"name": "Simon"}), &UserData::rules())
+        .is_err());
 }
 
 #[test]
@@ -109,7 +111,10 @@ fn collection_validates_with_indexed_errors() {
     let names = users.map(|user| user.name.clone());
     assert_eq!(names, vec!["Simon", "X"]);
     let json = users.to_json().unwrap();
-    assert_eq!(DataCollection::<UserData>::from_json(&json).unwrap().len(), 2);
+    assert_eq!(
+        DataCollection::<UserData>::from_json(&json).unwrap().len(),
+        2
+    );
 }
 
 #[test]
@@ -120,10 +125,11 @@ fn transform_hides_internal_fields() {
         age: Some(30),
         role: "admin".into(),
     };
-    let public = Transform::new()
-        .only(["name", "email"])
-        .apply_to(&user);
-    assert_eq!(public, json!({"name": "Simon", "email": "simon@incorp.example"}));
+    let public = Transform::new().only(["name", "email"]).apply_to(&user);
+    assert_eq!(
+        public,
+        json!({"name": "Simon", "email": "simon@incorp.example"})
+    );
 }
 
 #[test]
@@ -133,7 +139,10 @@ fn strict_service_rejects_invalid_objects() {
     });
     let result: Result<UserData, _> =
         service.decode_json(r#"{"name": "S", "email": "nope", "role": "user"}"#);
-    assert!(matches!(result, Err(rupirate_data::DataError::Validation(_))));
+    assert!(matches!(
+        result,
+        Err(rupirate_data::DataError::Validation(_))
+    ));
     let ok: UserData = service
         .decode_json(r#"{"name": "Simon", "email": "simon@incorp.example", "role": "user"}"#)
         .unwrap();

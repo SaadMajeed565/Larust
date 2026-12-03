@@ -93,10 +93,7 @@ pub async fn store(
 }
 
 /// List the signed-in user's media.
-pub async fn index(
-    Authenticated(user): Authenticated<User>,
-    media: Inject<MediaLibrary>,
-) -> laravel::Result<View> {
+pub async fn index(Authenticated(user): Authenticated<User>, media: Inject<MediaLibrary>) -> laravel::Result<View> {
     let items = media.media_for("user", user.id, "avatars").await?;
     Ok(view("uploads.index", data! { items }))
 }

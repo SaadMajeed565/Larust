@@ -43,16 +43,30 @@ pub struct MailcoachTransport {
 }
 
 impl MailcoachTransport {
-    pub fn new(domain: impl Into<String>, token: impl Into<String>, api_base_url: impl Into<String>) -> Self {
-        Self { domain: domain.into(), token: token.into(), api_base_url: api_base_url.into() }
+    pub fn new(
+        domain: impl Into<String>,
+        token: impl Into<String>,
+        api_base_url: impl Into<String>,
+    ) -> Self {
+        Self {
+            domain: domain.into(),
+            token: token.into(),
+            api_base_url: api_base_url.into(),
+        }
     }
 
     /// The API endpoint emails are posted to.
     pub fn endpoint(&self) -> Result<String, laravel::Error> {
         if !self.api_base_url.is_empty() {
-            Ok(format!("{}/api/transactional-mails/send", self.api_base_url.trim_end_matches('/')))
+            Ok(format!(
+                "{}/api/transactional-mails/send",
+                self.api_base_url.trim_end_matches('/')
+            ))
         } else if !self.domain.is_empty() {
-            Ok(format!("https://{}/api/transactional-mails/send", self.domain.trim_end_matches('/')))
+            Ok(format!(
+                "https://{}/api/transactional-mails/send",
+                self.domain.trim_end_matches('/')
+            ))
         } else {
             Err(laravel::Error::msg(
                 "Mailcoach domain is not configured (MAILCOACH_DOMAIN or MAILCOACH_API_BASE_URL)",
@@ -154,8 +168,12 @@ impl Transport for MailcoachTransport {
             .send()
             .await
             .map_err(|e| laravel::Error::msg(e.to_string()))?;
-        let response = response.ensure_successful().map_err(|e| laravel::Error::msg(e.to_string()))?;
-        let body = response.json::<Value>().map_err(|e| laravel::Error::msg(e.to_string()))?;
+        let response = response
+            .ensure_successful()
+            .map_err(|e| laravel::Error::msg(e.to_string()))?;
+        let body = response
+            .json::<Value>()
+            .map_err(|e| laravel::Error::msg(e.to_string()))?;
         match body.get("uuid").and_then(|u| u.as_str()) {
             Some(uuid) => Ok(SentMessage::new(uuid)),
             None => Ok(SentMessage::default()),
@@ -199,7 +217,17 @@ mod tests {
             store: Some(false),
             mailer: Some("transactional".into()),
         };
-        let payload = build_payload("a@example.com", &["b@example.com".to_string()], &[], &[], &[], "Hi", None, None, &options);
+        let payload = build_payload(
+            "a@example.com",
+            &["b@example.com".to_string()],
+            &[],
+            &[],
+            &[],
+            "Hi",
+            None,
+            None,
+            &options,
+        );
         assert_eq!(payload["mail_name"], "welcome");
         assert_eq!(payload["fake"], true);
         assert_eq!(payload["store"], false);
@@ -209,16 +237,28 @@ mod tests {
     #[test]
     fn endpoint_prefers_base_url() {
         let t = MailcoachTransport::new("app.mailcoach.app", "token", "http://internal:8080/");
-        assert_eq!(t.endpoint().unwrap(), "http://internal:8080/api/transactional-mails/send");
+        assert_eq!(
+            t.endpoint().unwrap(),
+            "http://internal:8080/api/transactional-mails/send"
+        );
         let t = MailcoachTransport::new("app.mailcoach.app", "token", "");
-        assert_eq!(t.endpoint().unwrap(), "https://app.mailcoach.app/api/transactional-mails/send");
+        assert_eq!(
+            t.endpoint().unwrap(),
+            "https://app.mailcoach.app/api/transactional-mails/send"
+        );
         let t = MailcoachTransport::new("", "token", "");
         assert!(t.endpoint().is_err());
     }
 
     #[test]
     fn format_address_with_and_without_name() {
-        assert_eq!(format_address(&Address::new("a@example.com").with_name("Ann")), "Ann <a@example.com>");
-        assert_eq!(format_address(&Address::new("a@example.com")), "a@example.com");
+        assert_eq!(
+            format_address(&Address::new("a@example.com").with_name("Ann")),
+            "Ann <a@example.com>"
+        );
+        assert_eq!(
+            format_address(&Address::new("a@example.com")),
+            "a@example.com"
+        );
     }
 }

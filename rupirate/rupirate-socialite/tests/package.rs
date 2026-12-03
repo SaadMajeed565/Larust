@@ -1,6 +1,6 @@
-use laravel::Application;
 use laravel::auth::social::{self, Provider, User};
 use laravel::testing::MakesHttpRequests;
+use laravel::Application;
 use rupirate_socialite::{Socialite, SocialiteServiceProvider};
 
 /// Minimal test application: testing env + the socialite provider.
@@ -28,8 +28,12 @@ async fn socialite_service_resolves_with_defaults(app: Application) {
 
 #[laravel::test(app = create)]
 async fn socialite_redirect_goes_to_the_provider(app: Application) {
-    let social = social::fake()
-        .with(Provider::GITHUB, User::fake("1234").name("Taylor").verified_email("taylor@example.com"));
+    let social = social::fake().with(
+        Provider::GITHUB,
+        User::fake("1234")
+            .name("Taylor")
+            .verified_email("taylor@example.com"),
+    );
     app.get("/auth/github")
         .await
         .assert_redirect_to("https://social.fake/github/authorize");
@@ -47,16 +51,23 @@ async fn socialite_facebook_driver_is_registered(app: Application) {
 
 #[laravel::test(app = create)]
 async fn socialite_callback_returns_the_profile_as_json(app: Application) {
-    let _social = social::fake()
-        .with(Provider::GITHUB, User::fake("1234").name("Taylor").verified_email("taylor@example.com"));
-    app.get("/auth/github/callback").await.assert_ok().assert_json(serde_json::json!({
-        "provider": "github",
-        "id": "1234",
-        "name": "Taylor",
-        "nickname": null,
-        "email": "taylor@example.com",
-        "avatar": null,
-    }));
+    let _social = social::fake().with(
+        Provider::GITHUB,
+        User::fake("1234")
+            .name("Taylor")
+            .verified_email("taylor@example.com"),
+    );
+    app.get("/auth/github/callback")
+        .await
+        .assert_ok()
+        .assert_json(serde_json::json!({
+            "provider": "github",
+            "id": "1234",
+            "name": "Taylor",
+            "nickname": null,
+            "email": "taylor@example.com",
+            "avatar": null,
+        }));
 }
 
 #[laravel::test(app = create)]

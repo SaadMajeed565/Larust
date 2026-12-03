@@ -2,8 +2,8 @@ use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 
-use crate::Sanctum;
 use crate::config::SanctumConfig;
+use crate::Sanctum;
 
 /// Entry point for the sanctum package.
 ///
@@ -28,7 +28,9 @@ impl ServiceProvider for SanctumServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            Ok(Sanctum::new(app.config().section::<SanctumConfig>().clone()))
+            Ok(Sanctum::new(
+                app.config().section::<SanctumConfig>().clone(),
+            ))
         });
 
         // Discovers the `#[command]` functions in this crate.

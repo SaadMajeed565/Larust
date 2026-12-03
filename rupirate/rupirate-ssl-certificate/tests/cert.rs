@@ -11,8 +11,5 @@ fn invalid_der_is_rejected() {
 #[test]
 fn unreachable_host_is_reported() {
     let err = SslCertificate::for_host_port("127.0.0.1", 1).unwrap_err();
-    assert!(matches!(
-        err,
-        SslCertificateError::ConnectionFailed { .. }
-    ));
+    assert!(matches!(err, SslCertificateError::ConnectionFailed { .. }));
 }

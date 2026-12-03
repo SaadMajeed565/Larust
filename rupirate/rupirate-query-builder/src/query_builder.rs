@@ -20,7 +20,10 @@ pub struct AllowedFilter<T> {
 impl<T> AllowedFilter<T> {
     /// Exact match against a string field: `filter[name]=taylor`.
     /// A comma-separated value (`filter[name]=a,b`) matches any of them.
-    pub fn exact(name: impl Into<String>, accessor: impl Fn(&T) -> &str + Send + Sync + 'static) -> Self {
+    pub fn exact(
+        name: impl Into<String>,
+        accessor: impl Fn(&T) -> &str + Send + Sync + 'static,
+    ) -> Self {
         Self::custom(name, move |item, value| {
             let actual = accessor(item);
             match value {
@@ -32,14 +35,17 @@ impl<T> AllowedFilter<T> {
     }
 
     /// Case-insensitive substring match: `filter[title]=rust`.
-    pub fn partial(name: impl Into<String>, accessor: impl Fn(&T) -> &str + Send + Sync + 'static) -> Self {
+    pub fn partial(
+        name: impl Into<String>,
+        accessor: impl Fn(&T) -> &str + Send + Sync + 'static,
+    ) -> Self {
         Self::custom(name, move |item, value| match value {
             FilterValue::Single(v) | FilterValue::Op { value: v, .. } => {
                 accessor(item).to_lowercase().contains(&v.to_lowercase())
             }
-            FilterValue::List(values) => values.iter().any(|v| {
-                accessor(item).to_lowercase().contains(&v.to_lowercase())
-            }),
+            FilterValue::List(values) => values
+                .iter()
+                .any(|v| accessor(item).to_lowercase().contains(&v.to_lowercase())),
         })
     }
 
@@ -176,7 +182,10 @@ impl<T> QueryBuilder<T> {
 
     /// Includes the request may ask for (returned on the page so the
     /// handler knows what to load).
-    pub fn allowed_includes(mut self, includes: impl IntoIterator<Item = impl Into<String>>) -> Self {
+    pub fn allowed_includes(
+        mut self,
+        includes: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
         self.allowed_includes = includes.into_iter().map(Into::into).collect();
         self
     }
@@ -269,10 +278,26 @@ mod tests {
 
     fn posts() -> Vec<Post> {
         vec![
-            Post { id: 1, title: "Rust basics".into(), votes: 10 },
-            Post { id: 2, title: "Laravel Rust".into(), votes: 42 },
-            Post { id: 3, title: "Rust async".into(), votes: 7 },
-            Post { id: 4, title: "Cooking with Rust".into(), votes: 42 },
+            Post {
+                id: 1,
+                title: "Rust basics".into(),
+                votes: 10,
+            },
+            Post {
+                id: 2,
+                title: "Laravel Rust".into(),
+                votes: 42,
+            },
+            Post {
+                id: 3,
+                title: "Rust async".into(),
+                votes: 7,
+            },
+            Post {
+                id: 4,
+                title: "Cooking with Rust".into(),
+                votes: 42,
+            },
         ]
     }
 
@@ -295,9 +320,7 @@ mod tests {
                             _ => false,
                         }
                     }
-                    FilterValue::Single(value) => {
-                        p.votes == value.parse().unwrap_or(i64::MIN)
-                    }
+                    FilterValue::Single(value) => p.votes == value.parse().unwrap_or(i64::MIN),
                     FilterValue::List(values) => values
                         .iter()
                         .any(|v| p.votes == v.parse().unwrap_or(i64::MIN)),
@@ -361,7 +384,10 @@ mod tests {
         assert_eq!(page.page, 2);
         assert_eq!(page.per_page, 2);
         assert_eq!(page.last_page, 2);
-        assert_eq!(page.data.iter().map(|p| p.id).collect::<Vec<_>>(), vec![3, 4]);
+        assert_eq!(
+            page.data.iter().map(|p| p.id).collect::<Vec<_>>(),
+            vec![3, 4]
+        );
         assert!(page.has_prev());
         assert!(!page.has_next());
     }

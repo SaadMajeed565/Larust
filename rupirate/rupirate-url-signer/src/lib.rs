@@ -146,8 +146,7 @@ impl UrlSigner {
     /// Fails when the URL is malformed, a parameter is missing, the
     /// signature does not match, or the URL has expired.
     pub fn verify(&self, url: &str) -> Result<u64, UrlSignerError> {
-        let parsed = Url::parse(url)
-            .map_err(|e| UrlSignerError::InvalidUrl(e.to_string()))?;
+        let parsed = Url::parse(url).map_err(|e| UrlSignerError::InvalidUrl(e.to_string()))?;
         let mut expires: Option<u64> = None;
         let mut signature: Option<String> = None;
         for (k, v) in parsed.query_pairs() {
@@ -195,8 +194,8 @@ impl UrlSigner {
     }
 
     fn signature_for(&self, url_without_signature: &str, expires: u64) -> String {
-        let mut mac = HmacSha256::new_from_slice(&self.secret)
-            .expect("HMAC accepts any key length");
+        let mut mac =
+            HmacSha256::new_from_slice(&self.secret).expect("HMAC accepts any key length");
         mac.update(url_without_signature.as_bytes());
         mac.update(b"|");
         mac.update(expires.to_string().as_bytes());

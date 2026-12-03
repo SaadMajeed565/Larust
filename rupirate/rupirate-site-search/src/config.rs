@@ -13,6 +13,9 @@ pub struct SiteSearchConfig {
     #[env("SITE_SEARCH_MIN_TERM_LENGTH", default = 2)]
     pub min_term_length: usize,
     /// Default path for `site-search:save` / loading the index.
-    #[env("SITE_SEARCH_INDEX_PATH", default = "storage/app/site-search-index.json")]
+    #[env(
+        "SITE_SEARCH_INDEX_PATH",
+        default = "storage/app/site-search-index.json"
+    )]
     pub index_path: String,
 }

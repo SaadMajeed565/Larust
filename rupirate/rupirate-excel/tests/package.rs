@@ -1,5 +1,7 @@
 use laravel::Application;
-use rupirate_excel::{Cell, Excel, ExcelServiceProvider, FromExcelRow, Row, Spreadsheet, ToExcelRow};
+use rupirate_excel::{
+    Cell, Excel, ExcelServiceProvider, FromExcelRow, Row, Spreadsheet, ToExcelRow,
+};
 
 /// Minimal test application: testing env + the excel provider.
 /// No database needed — the service is pure.
@@ -63,7 +65,16 @@ async fn excel_xlsx_round_trip_through_the_service(app: Application) {
 #[laravel::test(app = create)]
 async fn excel_csv_round_trip_and_typed_export(app: Application) {
     let excel = app.resolve::<Excel>().await;
-    let users = vec![User { name: "Taylor".into(), age: 30 }, User { name: "Abigail".into(), age: 25 }];
+    let users = vec![
+        User {
+            name: "Taylor".into(),
+            age: 30,
+        },
+        User {
+            name: "Abigail".into(),
+            age: 25,
+        },
+    ];
     let sheet = rupirate_excel::excel::from_typed_rows("Users", &users);
     let csv = excel.write_csv(&sheet).unwrap();
     let text = String::from_utf8(csv).unwrap();

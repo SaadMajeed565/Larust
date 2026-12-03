@@ -5,7 +5,10 @@ use crate::library::MediaLibrary;
 
 /// Re-generate image conversions for every stored media file.
 #[laravel::console::command("media:regenerate")]
-pub async fn regenerate(console: &mut Console, library: Inject<MediaLibrary>) -> laravel::Result<()> {
+pub async fn regenerate(
+    console: &mut Console,
+    library: Inject<MediaLibrary>,
+) -> laravel::Result<()> {
     let count = library.regenerate_conversions().await?;
     console.line(format!("Regenerated {count} conversions."));
     Ok(())

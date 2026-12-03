@@ -20,7 +20,11 @@ pub struct Scout {
 
 impl Scout {
     /// A `Scout` on `engine`, prefixing every index name with `prefix`.
-    pub fn new(engine: Arc<dyn Engine>, prefix: impl Into<String>, driver: impl Into<String>) -> Self {
+    pub fn new(
+        engine: Arc<dyn Engine>,
+        prefix: impl Into<String>,
+        driver: impl Into<String>,
+    ) -> Self {
         Self {
             engine,
             prefix: prefix.into(),
@@ -81,7 +85,10 @@ impl Scout {
     pub async fn index_record<T: Searchable>(&self, record: &T) -> laravel::Result<()> {
         let document = Document::new(record.searchable_key(), record.to_searchable_array());
         self.engine
-            .upsert(&self.index_name(&record.searchable_as()), std::slice::from_ref(&document))
+            .upsert(
+                &self.index_name(&record.searchable_as()),
+                std::slice::from_ref(&document),
+            )
             .await
     }
 
@@ -95,7 +102,9 @@ impl Scout {
             .map(|record| Document::new(record.searchable_key(), record.to_searchable_array()))
             .collect();
         let index = records[0].searchable_as();
-        self.engine.upsert(&self.index_name(&index), &documents).await
+        self.engine
+            .upsert(&self.index_name(&index), &documents)
+            .await
     }
 
     /// Remove one record from its index.

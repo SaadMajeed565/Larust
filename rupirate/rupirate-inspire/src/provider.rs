@@ -23,9 +23,7 @@ impl ServiceProvider for InspireServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            Ok(Quotes::new(
-                app.config().section::<InspireConfig>().header,
-            ))
+            Ok(Quotes::new(app.config().section::<InspireConfig>().header))
         });
 
         app.routing().web(|route| {

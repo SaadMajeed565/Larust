@@ -71,7 +71,8 @@ pub fn generate(
         }
         for method in methods_of(route) {
             for uri in expand_optional_params(&route.uri) {
-                let operation = operation_for(route, &method, &uri, operations, &mut used_operation_ids);
+                let operation =
+                    operation_for(route, &method, &uri, operations, &mut used_operation_ids);
                 document
                     .paths
                     .entry(uri)
@@ -128,7 +129,10 @@ fn excluded(uri: &str, pattern: &str) -> bool {
 /// `/users/{id?}` becomes `/users` and `/users/{id}`.
 fn expand_optional_params(uri: &str) -> Vec<String> {
     let mut uris = vec![uri.to_owned()];
-    for segment in uri.split('/').filter(|s| s.starts_with('{') && s.ends_with("?}")) {
+    for segment in uri
+        .split('/')
+        .filter(|s| s.starts_with('{') && s.ends_with("?}"))
+    {
         let name = &segment[1..segment.len() - 2];
         let mut expanded = Vec::with_capacity(uris.len() * 2);
         for base in &uris {
@@ -250,7 +254,8 @@ fn collect_tags(document: &mut OpenApi) {
 /// * rewrite `#/$defs/Name` references to `#/components/schemas/Name`,
 /// * drop stray `$schema` markers.
 pub fn normalize(document: &mut OpenApi) -> OpenApi {
-    let mut value = serde_json::to_value(&*document).expect("an OpenAPI document always serializes");
+    let mut value =
+        serde_json::to_value(&*document).expect("an OpenAPI document always serializes");
     let mut defs: BTreeMap<String, Value> = BTreeMap::new();
     collect_defs(&mut value, &mut defs);
     rewrite_refs(&mut value);
@@ -372,14 +377,12 @@ mod tests {
 
         assert!(document.paths.contains_key("/api/users"));
         assert!(document.paths.contains_key("/api/users/{id}"));
-        assert!(
-            document.paths["/api/users"]
-                .get
-                .as_ref()
-                .unwrap()
-                .parameters
-                .is_empty()
-        );
+        assert!(document.paths["/api/users"]
+            .get
+            .as_ref()
+            .unwrap()
+            .parameters
+            .is_empty());
     }
 
     #[test]

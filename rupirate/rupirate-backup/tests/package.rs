@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
+use laravel::Application;
 use rupirate_backup::{zip_entry_bytes, zip_entry_names, Backup, BackupServiceProvider};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -39,7 +39,10 @@ async fn backup_run_creates_a_zip(app: Application) {
     let names = zip_entry_names(&result.path).unwrap();
     assert!(names.contains(&"a.txt".to_string()));
     assert!(names.contains(&"sub/b.txt".to_string()));
-    assert_eq!(zip_entry_bytes(&result.path, "sub/b.txt").unwrap(), b"world");
+    assert_eq!(
+        zip_entry_bytes(&result.path, "sub/b.txt").unwrap(),
+        b"world"
+    );
     assert_eq!(backup.list().len(), 1);
 }
 

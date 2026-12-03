@@ -118,7 +118,10 @@ impl QueryParams {
     }
 
     fn apply(&mut self, key: &str, value: &str) {
-        if let Some(inner) = key.strip_prefix("filter[").and_then(|s| s.strip_suffix(']')) {
+        if let Some(inner) = key
+            .strip_prefix("filter[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
             let (name, op) = match inner.split_once("][") {
                 Some((name, op)) => (name, FilterOp::parse(op)),
                 None => (inner, None),
@@ -128,12 +131,15 @@ impl QueryParams {
                     op,
                     value: value.to_string(),
                 },
-                None if value.contains(',') => FilterValue::List(
-                    value.split(',').map(str::to_string).collect(),
-                ),
+                None if value.contains(',') => {
+                    FilterValue::List(value.split(',').map(str::to_string).collect())
+                }
                 None => FilterValue::Single(value.to_string()),
             };
-            self.filters.entry(name.to_string()).or_default().push(filter);
+            self.filters
+                .entry(name.to_string())
+                .or_default()
+                .push(filter);
         } else if key == "sort" {
             for part in value.split(',') {
                 let part = part.trim();
@@ -150,7 +156,9 @@ impl QueryParams {
             }
         } else if key == "include" {
             self.includes = split_list(value);
-        } else if let Some(inner) = key.strip_prefix("fields[").and_then(|s| s.strip_suffix(']'))
+        } else if let Some(inner) = key
+            .strip_prefix("fields[")
+            .and_then(|s| s.strip_suffix(']'))
         {
             self.fields.insert(inner.to_string(), split_list(value));
         } else if key == "page[number]" {
@@ -261,7 +269,10 @@ mod tests {
         );
         assert_eq!(
             params.filter_values("tags"),
-            &[FilterValue::List(vec!["rust".to_string(), "laravel".to_string()])]
+            &[FilterValue::List(vec![
+                "rust".to_string(),
+                "laravel".to_string()
+            ])]
         );
     }
 

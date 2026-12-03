@@ -4,10 +4,7 @@ use laravel::http::{Json, Request};
 use crate::search::{SearchResult, SiteSearch};
 
 /// Search the index: `GET /search?q=rust`.
-pub async fn search(
-    search: Inject<SiteSearch>,
-    request: Request,
-) -> Json<Vec<SearchResult>> {
+pub async fn search(search: Inject<SiteSearch>, request: Request) -> Json<Vec<SearchResult>> {
     let query = request
         .uri()
         .query()

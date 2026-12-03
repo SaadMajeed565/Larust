@@ -1,5 +1,5 @@
-use laravel::Application;
 use laravel::testing::MakesConsoleRequests;
+use laravel::Application;
 use rupirate_tags::{HasTags, TagService, TagsConfig, TagsServiceProvider};
 
 /// A model for `HasTags` tests.
