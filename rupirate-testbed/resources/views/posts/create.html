@@ -1,0 +1,14 @@
+{% extends "layouts/app.html" %}
+{% block title %}New post — Rupirate Testbed{% endblock %}
+{% block content %}
+<h1>New post</h1>
+<form method="post" action="/posts">
+    {{ csrf_field() }}
+    <p><label>Title<br><input type="text" name="title" size="60"></label></p>
+    <p><label>Body<br><textarea name="body" rows="10" cols="60"></textarea></label></p>
+    <p><label>Status<br>
+        <select name="status"><option value="draft">draft</option><option value="published">published</option></select>
+    </label></p>
+    <p><button type="submit">Create post</button></p>
+</form>
+{% endblock %}

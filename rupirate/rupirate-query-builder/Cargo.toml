@@ -1,0 +1,19 @@
+[package]
+name = "rupirate-query-builder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "API filtering, sorting, includes and pagination over collections, Spatie Query Builder style, for Laravel Rust."
+keywords = ["laravel", "laravel-rust", "query-builder", "api", "filtering"]
+
+[lib]
+name = "rupirate_query_builder"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+serde_json = "1"

@@ -1,0 +1,11 @@
+{% extends "layouts/app.html" %}
+{% block title %}Upload — Rupirate Testbed{% endblock %}
+{% block content %}
+<h1>Upload a photo</h1>
+<form method="post" action="/uploads" enctype="multipart/form-data">
+    {{ csrf_field() }}
+    <p><label>Photo<br><input type="file" name="photo" accept="image/*"></label></p>
+    <p><button type="submit">Upload</button></p>
+</form>
+<p class="muted">Resized (Intervention), fitted + grayscaled (Spatie image), optimized, stored in the media library.</p>
+{% endblock %}

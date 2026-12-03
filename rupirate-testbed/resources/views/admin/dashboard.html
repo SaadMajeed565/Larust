@@ -1,0 +1,23 @@
+{% extends "layouts/app.html" %}
+{% block title %}Dashboard — Rupirate Testbed{% endblock %}
+{% block content %}
+<h1>Dashboard</h1>
+<p>Welcome, {{ user.name }} ({{ user.email }}).</p>
+<p>Site name (settings): <strong>{{ site_name }}</strong></p>
+<h2>Schedule monitor</h2>
+{% if issues %}
+<ul>{% for issue in issues %}<li>{{ issue }}</li>{% endfor %}</ul>
+{% else %}
+<p class="muted">All monitored tasks are healthy.</p>
+{% endif %}
+<h2>Recent activity</h2>
+<table>
+    <tr><th>When</th><th>Event</th><th>Description</th><th>Subject</th></tr>
+    {% for a in activity %}
+    <tr><td>{{ a.created_at }}</td><td>{{ a.event }}</td><td>{{ a.description }}</td><td>{{ a.subject_type }} #{{ a.subject_id }}</td></tr>
+    {% else %}
+    <tr><td colspan="4" class="muted">No activity yet.</td></tr>
+    {% endfor %}
+</table>
+<p><a href="/admin/analytics">Analytics</a> · <a href="/admin/settings">Settings</a> · <a href="/billing/invoices">Invoices</a> · <a href="/uploads">Uploads</a></p>
+{% endblock %}

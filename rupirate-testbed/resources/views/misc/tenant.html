@@ -1,0 +1,7 @@
+{% extends "layouts/app.html" %}
+{% block title %}Tenant — Rupirate Testbed{% endblock %}
+{% block content %}
+<h1>Tenant dashboard</h1>
+<p>Current tenant: <strong>{{ name }}</strong></p>
+<p class="muted">Send header <code>X-Tenant: acme</code> (after <code>tenants:create acme acme.testbed.local</code>) to switch tenants.</p>
+{% endblock %}

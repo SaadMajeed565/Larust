@@ -1,0 +1,24 @@
+[package]
+name = "rupirate-scout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Full-text search for Laravel Rust: a standalone search abstraction (model → searchable array → engine) with Meilisearch, Algolia and Typesense HTTP drivers, an in-memory collection engine, and an Algolia engine for the framework's own laravel::search."
+keywords = ["laravel", "laravel-rust", "search"]
+
+[lib]
+name = "rupirate_scout"
+path = "src/lib.rs"
+
+[dependencies]
+# `search` pulls in bare `database`, which the framework only supports with
+# a driver feature, so sqlite rides along: the framework's search needs a
+# database driver to compile at all.
+laravel-rust = { version = "0.1", default-features = false, features = ["search", "database-sqlite"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["search", "database-sqlite"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

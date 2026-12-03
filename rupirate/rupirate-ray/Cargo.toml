@@ -1,0 +1,15 @@
+[package]
+name = "rupirate-ray"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Send debug output to the Ray desktop app over HTTP."
+
+[lib]
+name = "rupirate_ray"
+
+[dependencies]
+reqwest = { version = "0.12", features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

@@ -1,0 +1,13 @@
+[package]
+name = "rupirate-image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "rupirate_image"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+image = "0.25"

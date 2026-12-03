@@ -1,0 +1,85 @@
+[package]
+name = "rupirate-testbed"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+# Keep `app` as the library name when renaming the package.
+[lib]
+name = "app"
+
+[dependencies]
+laravel-rust = { version = "0.1", features = ["database-sqlite", "redis", "sqs"] }
+chrono = "0.4"
+mimalloc = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros"] }
+tracing = "0.1"
+
+# All 55 rupirate packages, as path dependencies (see TESTBED.md for the
+# per-package wiring table).
+rupirate-activitylog = { path = "../rupirate/rupirate-activitylog" }
+rupirate-analytics = { path = "../rupirate/rupirate-analytics" }
+rupirate-backup = { path = "../rupirate/rupirate-backup" }
+rupirate-browsershot = { path = "../rupirate/rupirate-browsershot" }
+rupirate-calendar-links = { path = "../rupirate/rupirate-calendar-links" }
+rupirate-cashier = { path = "../rupirate/rupirate-cashier" }
+rupirate-crawler = { path = "../rupirate/rupirate-crawler" }
+rupirate-data = { path = "../rupirate/rupirate-data" }
+rupirate-db-dumper = { path = "../rupirate/rupirate-db-dumper" }
+rupirate-dompdf = { path = "../rupirate/rupirate-dompdf" }
+rupirate-excel = { path = "../rupirate/rupirate-excel" }
+rupirate-feed = { path = "../rupirate/rupirate-feed" }
+rupirate-health = { path = "../rupirate/rupirate-health" }
+rupirate-holidays = { path = "../rupirate/rupirate-holidays" }
+rupirate-honeypot = { path = "../rupirate/rupirate-honeypot" }
+rupirate-image = { path = "../rupirate/rupirate-image" }
+rupirate-image-optimizer = { path = "../rupirate/rupirate-image-optimizer" }
+rupirate-inspire = { path = "../rupirate/rupirate-inspire" }
+rupirate-lighthouse = { path = "../rupirate/rupirate-lighthouse" }
+rupirate-mailcoach-mailer = { path = "../rupirate/rupirate-mailcoach-mailer" }
+rupirate-mailcoach-sdk = { path = "../rupirate/rupirate-mailcoach-sdk" }
+rupirate-markdown = { path = "../rupirate/rupirate-markdown" }
+rupirate-medialibrary = { path = "../rupirate/rupirate-medialibrary" }
+rupirate-missing-page-redirector = { path = "../rupirate/rupirate-missing-page-redirector" }
+rupirate-og-image = { path = "../rupirate/rupirate-og-image" }
+rupirate-opening-hours = { path = "../rupirate/rupirate-opening-hours" }
+rupirate-package-tools = { path = "../rupirate/rupirate-package-tools" }
+rupirate-passport = { path = "../rupirate/rupirate-passport" }
+rupirate-pdf = { path = "../rupirate/rupirate-pdf" }
+rupirate-pdf-to-text = { path = "../rupirate/rupirate-pdf-to-text" }
+rupirate-period = { path = "../rupirate/rupirate-period" }
+rupirate-permission = { path = "../rupirate/rupirate-permission" }
+rupirate-query-builder = { path = "../rupirate/rupirate-query-builder" }
+rupirate-ray = { path = "../rupirate/rupirate-ray" }
+rupirate-response-cache = { path = "../rupirate/rupirate-response-cache" }
+rupirate-robots-txt = { path = "../rupirate/rupirate-robots-txt" }
+rupirate-sanctum = { path = "../rupirate/rupirate-sanctum" }
+rupirate-schedule-monitor = { path = "../rupirate/rupirate-schedule-monitor" }
+rupirate-schema-org = { path = "../rupirate/rupirate-schema-org" }
+rupirate-scout = { path = "../rupirate/rupirate-scout" }
+rupirate-scramble = { path = "../rupirate/rupirate-scramble" }
+rupirate-settings = { path = "../rupirate/rupirate-settings" }
+rupirate-simple-excel = { path = "../rupirate/rupirate-simple-excel" }
+rupirate-site-search = { path = "../rupirate/rupirate-site-search" }
+rupirate-sitemap = { path = "../rupirate/rupirate-sitemap" }
+rupirate-socialite = { path = "../rupirate/rupirate-socialite" }
+rupirate-spatie-image = { path = "../rupirate/rupirate-spatie-image" }
+rupirate-spreadsheet-ods = { path = "../rupirate/rupirate-spreadsheet-ods" }
+rupirate-ssl-certificate = { path = "../rupirate/rupirate-ssl-certificate" }
+rupirate-suspicious-login = { path = "../rupirate/rupirate-suspicious-login" }
+rupirate-tags = { path = "../rupirate/rupirate-tags" }
+rupirate-tenancy = { path = "../rupirate/rupirate-tenancy" }
+rupirate-temporary-directory = { path = "../rupirate/rupirate-temporary-directory" }
+rupirate-translatable = { path = "../rupirate/rupirate-translatable" }
+rupirate-url-signer = { path = "../rupirate/rupirate-url-signer" }
+
+# Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

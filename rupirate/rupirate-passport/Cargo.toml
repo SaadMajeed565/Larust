@@ -1,0 +1,26 @@
+[package]
+name = "rupirate-passport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A full OAuth2 server for Laravel Rust: authorization codes (+PKCE), client credentials, refresh tokens, personal access tokens, scopes, revocation and introspection (laravel/passport for Rust)."
+keywords = ["laravel", "laravel-rust", "oauth2", "passport", "auth"]
+
+[lib]
+name = "rupirate_passport"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite", "minijinja"] }
+base64 = "0.22"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite", "minijinja"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

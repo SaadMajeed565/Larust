@@ -1,0 +1,16 @@
+[package]
+name = "rupirate-url-signer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Signed URLs with HMAC and expiry."
+
+[lib]
+name = "rupirate_url_signer"
+
+[dependencies]
+hmac = "0.12"
+sha2 = "0.10"
+base64 = "0.22"
+url = "2"
+thiserror = "2"

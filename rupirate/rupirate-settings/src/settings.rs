@@ -1,0 +1,362 @@
+//! The typed settings service: `get` / `set` / `has` / `forget` / `all`.
+//!
+//! Values are any serializable type — strings, numbers, booleans, lists,
+//! structs — stored as JSON. Keys are dotted paths (`site.name`,
+//! `mail.from.address`); read them back with the same key and the type
+//! you stored, or ask for a default instead.
+
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::config::SettingsConfig;
+use crate::stores::{DatabaseStore, MemoryStore, SettingsStore};
+
+/// Why a settings call failed.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    /// The key isn't a valid dotted path (see [`validate_key`]).
+    #[error("invalid settings key `{0}`: keys are dotted paths of letters, digits, `_` and `-`")]
+    InvalidKey(String),
+}
+
+/// The settings service. Resolve it from the container:
+///
+/// ```ignore
+/// use laravel::container::Inject;
+/// use rupirate_settings::Settings;
+///
+/// pub async fn show(settings: Inject<Settings>) -> laravel::Result<String> {
+///     Ok(settings.get_or("site.name", "Untitled").await?)
+/// }
+/// ```
+pub struct Settings {
+    store: Store,
+    cache_enabled: bool,
+    cache: RwLock<Option<HashMap<String, Value>>>,
+}
+
+/// The storage behind a [`Settings`] service.
+enum Store {
+    Database(DatabaseStore),
+    Memory(MemoryStore),
+}
+
+impl SettingsStore for Store {
+    async fn all(&self) -> laravel::Result<HashMap<String, Value>> {
+        match self {
+            Store::Database(store) => store.all().await,
+            Store::Memory(store) => store.all().await,
+        }
+    }
+
+    async fn get(&self, key: &str) -> laravel::Result<Option<Value>> {
+        match self {
+            Store::Database(store) => store.get(key).await,
+            Store::Memory(store) => store.get(key).await,
+        }
+    }
+
+    async fn set(&self, key: &str, value: &Value) -> laravel::Result<()> {
+        match self {
+            Store::Database(store) => store.set(key, value).await,
+            Store::Memory(store) => store.set(key, value).await,
+        }
+    }
+
+    async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        match self {
+            Store::Database(store) => store.forget(key).await,
+            Store::Memory(store) => store.forget(key).await,
+        }
+    }
+}
+
+impl Settings {
+    /// Build from the package config: picks the store from `driver`,
+    /// the table from `table`, and caching from `cache`.
+    pub fn new(config: SettingsConfig) -> Self {
+        let store = match config.driver.as_str() {
+            "memory" => Store::Memory(MemoryStore::new()),
+            _ => Store::Database(DatabaseStore::new(config.table)),
+        };
+        Self {
+            store,
+            cache_enabled: config.cache,
+            cache: RwLock::new(None),
+        }
+    }
+
+    /// Build on a database table, with caching on. The provider's
+    /// `Settings::new` is the same thing from config.
+    pub fn on_table(table: impl Into<String>) -> Self {
+        Self {
+            store: Store::Database(DatabaseStore::new(table)),
+            cache_enabled: true,
+            cache: RwLock::new(None),
+        }
+    }
+
+    /// Build on an in-memory store, with caching on. Nothing persists.
+    pub fn in_memory() -> Self {
+        Self {
+            store: Store::Memory(MemoryStore::new()),
+            cache_enabled: true,
+            cache: RwLock::new(None),
+        }
+    }
+
+    /// The stored value for `key`, decoded as `T`, or `None` when the key
+    /// was never set.
+    ///
+    /// # Errors
+    ///
+    /// Fails on an invalid key, on a database error, or when the stored
+    /// value isn't a `T`.
+    pub async fn get<T: DeserializeOwned>(&self, key: &str) -> laravel::Result<Option<T>> {
+        let value = self.get_raw(key).await?;
+        match value {
+            None => Ok(None),
+            Some(value) => serde_json::from_value(value).map(Some).map_err(|error| {
+                laravel::Error::msg(format!(
+                    "setting `{key}` isn't a {}: {error}",
+                    std::any::type_name::<T>()
+                ))
+            }),
+        }
+    }
+
+    /// The stored value for `key`, decoded as `T`, or `default` when the
+    /// key was never set.
+    pub async fn get_or<T: DeserializeOwned>(&self, key: &str, default: T) -> laravel::Result<T> {
+        Ok(self.get::<T>(key).await?.unwrap_or(default))
+    }
+
+    /// The stored value for `key` as raw JSON, or `None`.
+    pub async fn get_raw(&self, key: &str) -> laravel::Result<Option<Value>> {
+        validate_key(key)?;
+        if self.cache_enabled {
+            let guard = self.cache.read().expect("settings lock poisoned");
+            if let Some(cached) = guard.as_ref() {
+                return Ok(cached.get(key).cloned());
+            }
+        }
+        let value = self.store.get(key).await?;
+        Ok(value)
+    }
+
+    /// Whether `key` has a stored value.
+    pub async fn has(&self, key: &str) -> laravel::Result<bool> {
+        Ok(self.get_raw(key).await?.is_some())
+    }
+
+    /// Store `value` under `key`, creating it when it doesn't exist yet.
+    ///
+    /// # Errors
+    ///
+    /// Fails on an invalid key, when `value` can't be serialized, or on
+    /// a database error.
+    pub async fn set<T: Serialize>(&self, key: &str, value: T) -> laravel::Result<()> {
+        validate_key(key)?;
+        let value = serde_json::to_value(value)
+            .map_err(|error| laravel::Error::msg(format!("setting `{key}` can't be stored as JSON: {error}")))?;
+        self.store.set(key, &value).await?;
+        if self.cache_enabled {
+            let mut cache = self.cache.write().expect("settings lock poisoned");
+            if let Some(cached) = cache.as_mut() {
+                cached.insert(key.to_owned(), value);
+            }
+        }
+        Ok(())
+    }
+
+    /// Store several settings at once.
+    pub async fn set_many<T: Serialize>(
+        &self,
+        items: impl IntoIterator<Item = (&str, T)>,
+    ) -> laravel::Result<()> {
+        for (key, value) in items {
+            self.set(key, value).await?;
+        }
+        Ok(())
+    }
+
+    /// Delete `key`. Returns whether anything was there.
+    pub async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        validate_key(key)?;
+        let removed = self.store.forget(key).await?;
+        if self.cache_enabled {
+            let mut cache = self.cache.write().expect("settings lock poisoned");
+            if let Some(cached) = cache.as_mut() {
+                cached.remove(key);
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Delete every key starting with `prefix` (e.g. `mail.`). Returns
+    /// how many settings were removed.
+    pub async fn forget_with_prefix(&self, prefix: &str) -> laravel::Result<usize> {
+        let keys: Vec<String> = self
+            .all()
+            .await?
+            .keys()
+            .filter(|key| key.starts_with(prefix))
+            .cloned()
+            .collect();
+        let mut removed = 0;
+        for key in keys {
+            if self.forget(&key).await? {
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Every setting, as key → JSON value.
+    ///
+    /// With caching on, the first call loads the whole table and later
+    /// calls read the cache until a write or [`clear_cache`](Self::clear_cache).
+    pub async fn all(&self) -> laravel::Result<HashMap<String, Value>> {
+        if self.cache_enabled {
+            {
+                let guard = self.cache.read().expect("settings lock poisoned");
+                if let Some(cached) = guard.as_ref() {
+                    return Ok(cached.clone());
+                }
+            }
+            let loaded = self.store.all().await?;
+            let mut guard = self.cache.write().expect("settings lock poisoned");
+            // Another task may have filled the cache while we loaded; keep
+            // the newer copy rather than overwriting it with a stale one.
+            if guard.is_none() {
+                *guard = Some(loaded.clone());
+            }
+            return Ok(guard.clone().unwrap_or(loaded));
+        }
+        self.store.all().await
+    }
+
+    /// Every setting whose key starts with `prefix`, as key → JSON value.
+    pub async fn all_with_prefix(&self, prefix: &str) -> laravel::Result<HashMap<String, Value>> {
+        Ok(self
+            .all()
+            .await?
+            .into_iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .collect())
+    }
+
+    /// Drop the in-memory cache, so the next read loads the table again.
+    pub fn clear_cache(&self) {
+        *self.cache.write().expect("settings lock poisoned") = None;
+    }
+}
+
+/// Check a settings key: a dotted path whose segments are letters,
+/// digits, `_` or `-`, with no empty segments.
+///
+/// ```rust
+/// use rupirate_settings::validate_key;
+///
+/// assert!(validate_key("site.name").is_ok());
+/// assert!(validate_key("mail.from-address").is_ok());
+/// assert!(validate_key("").is_err());
+/// assert!(validate_key("site..name").is_err());
+/// assert!(validate_key("site name").is_err());
+/// ```
+pub fn validate_key(key: &str) -> Result<(), SettingsError> {
+    let valid = !key.is_empty()
+        && key.split('.').all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        });
+    if valid {
+        Ok(())
+    } else {
+        Err(SettingsError::InvalidKey(key.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_validated() {
+        for key in ["site.name", "a", "mail.from-address", "x_y.z-1"] {
+            assert!(validate_key(key).is_ok(), "{key}");
+        }
+        for key in ["", ".", "site.", ".site", "site..name", "site name", "site/name", "sité"] {
+            assert!(validate_key(key).is_err(), "{key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn memory_store_round_trips_typed_values() {
+        let settings = Settings::in_memory();
+        settings.set("site.name", "Acme").await.unwrap();
+        settings.set("site.users", 42).await.unwrap();
+        settings.set("site.open", true).await.unwrap();
+        settings.set("site.tags", vec!["a", "b"]).await.unwrap();
+
+        assert_eq!(settings.get::<String>("site.name").await.unwrap(), Some("Acme".to_owned()));
+        assert_eq!(settings.get::<i64>("site.users").await.unwrap(), Some(42));
+        assert_eq!(settings.get::<bool>("site.open").await.unwrap(), Some(true));
+        assert_eq!(
+            settings.get::<Vec<String>>("site.tags").await.unwrap(),
+            Some(vec!["a".to_owned(), "b".to_owned()])
+        );
+        assert_eq!(settings.get::<String>("missing").await.unwrap(), None);
+        assert_eq!(settings.get_or("missing", "fallback".to_owned()).await.unwrap(), "fallback");
+    }
+
+    #[tokio::test]
+    async fn memory_store_wrong_type_is_an_error() {
+        let settings = Settings::in_memory();
+        settings.set("n", 7).await.unwrap();
+        assert!(settings.get::<String>("n").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn memory_store_forget_and_prefix() {
+        let settings = Settings::in_memory();
+        settings.set("mail.from", "a@example.com").await.unwrap();
+        settings.set("mail.host", "smtp").await.unwrap();
+        settings.set("site.name", "Acme").await.unwrap();
+
+        assert!(settings.has("mail.from").await.unwrap());
+        assert!(settings.forget("mail.from").await.unwrap());
+        assert!(!settings.forget("mail.from").await.unwrap());
+        assert!(!settings.has("mail.from").await.unwrap());
+
+        let mail = settings.all_with_prefix("mail.").await.unwrap();
+        assert_eq!(mail.len(), 1);
+        assert_eq!(settings.forget_with_prefix("mail.").await.unwrap(), 1);
+        assert_eq!(settings.all().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn cache_is_kept_fresh_by_writes() {
+        let settings = Settings::in_memory();
+        settings.set("k", "v1").await.unwrap();
+        assert_eq!(settings.all().await.unwrap().len(), 1);
+        settings.set("k", "v2").await.unwrap();
+        assert_eq!(settings.get::<String>("k").await.unwrap(), Some("v2".to_owned()));
+        settings.clear_cache();
+        assert_eq!(settings.get::<String>("k").await.unwrap(), Some("v2".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn invalid_keys_are_rejected() {
+        let settings = Settings::in_memory();
+        assert!(settings.set("bad key", 1).await.is_err());
+        assert!(settings.get::<String>("bad key").await.is_err());
+        assert!(settings.forget("bad key").await.is_err());
+    }
+}

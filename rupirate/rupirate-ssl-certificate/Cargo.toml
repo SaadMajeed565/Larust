@@ -1,0 +1,15 @@
+[package]
+name = "rupirate-ssl-certificate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fetch and validate SSL certificates for a host."
+
+[lib]
+name = "rupirate_ssl_certificate"
+
+[dependencies]
+rustls = { version = "0.23", features = ["std", "tls12", "aws-lc-rs"] }
+webpki-roots = "1"
+x509-parser = "0.17"
+thiserror = "2"

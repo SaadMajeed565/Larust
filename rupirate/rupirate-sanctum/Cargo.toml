@@ -1,0 +1,23 @@
+[package]
+name = "rupirate-sanctum"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "API-token authentication for Laravel Rust, in the spirit of laravel/sanctum — personal access tokens with abilities and expiry, on the framework's RequestGuard."
+keywords = ["laravel", "laravel-rust", "sanctum", "api-tokens", "auth"]
+
+[lib]
+name = "rupirate_sanctum"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database"] }
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+subtle = "2"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database-sqlite"] }
+serde = { version = "1", features = ["derive"] }

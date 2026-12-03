@@ -1,0 +1,13 @@
+{% extends "layouts/app.html" %}
+{% block title %}Login — Rupirate Testbed{% endblock %}
+{% block content %}
+<h1>Login</h1>
+<form method="post" action="/login">
+    {{ csrf_field() }}
+    <p><label>Email<br><input type="email" name="email" size="40"></label></p>
+    <p><label>Password<br><input type="password" name="password" size="40"></label></p>
+    <p><label><input type="checkbox" name="remember" value="1"> Remember me</label></p>
+    <p><button type="submit">Log in</button></p>
+</form>
+<p class="muted">Demo: admin@testbed.local / password (after <code>testbed:seed</code>).</p>
+{% endblock %}

@@ -1,0 +1,20 @@
+[package]
+name = "rupirate-tenancy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Multi-tenancy for Laravel Rust, in the spirit of stancl/tenancy: tenant identification, per-tenant database connections, and cache/storage/queue scoping."
+keywords = ["laravel", "laravel-rust", "tenancy", "multi-tenant"]
+
+[lib]
+name = "rupirate_tenancy"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt"] }
+tracing = "0.1"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database-sqlite"] }

@@ -1,0 +1,12 @@
+[package]
+name = "rupirate-image-optimizer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Optimize images via CLI tools (jpegoptim, pngquant, gifsicle, svgo)."
+
+[lib]
+name = "rupirate_image_optimizer"
+
+[dependencies]
+thiserror = "2"

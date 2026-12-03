@@ -1,0 +1,13 @@
+{% extends "layouts/app.html" %}
+{% block title %}Invoices — Rupirate Testbed{% endblock %}
+{% block content %}
+<h1>Invoices</h1>
+<table>
+    <tr><th>Number</th><th>Amount</th><th>Status</th><th>PDF</th></tr>
+    {% for inv in invoices %}
+    <tr><td>{{ inv.number }}</td><td>{{ inv.amount_cents }} {{ inv.currency }}</td><td>{{ inv.status }}</td><td><a href="/billing/invoices/{{ inv.id }}/pdf">PDF</a></td></tr>
+    {% else %}
+    <tr><td colspan="4" class="muted">No invoices yet.</td></tr>
+    {% endfor %}
+</table>
+{% endblock %}

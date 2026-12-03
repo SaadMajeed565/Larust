@@ -1,0 +1,18 @@
+[package]
+name = "rupirate-package-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fluent package scaffolding for Laravel Rust: a configurePackage-style builder that generates a new rupirate package crate, Spatie laravel-package-tools style."
+keywords = ["laravel", "laravel-rust", "scaffolding", "package-tools"]
+
+[lib]
+name = "rupirate_package_tools"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+thiserror = "2"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false }

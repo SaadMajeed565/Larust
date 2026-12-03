@@ -1,0 +1,18 @@
+[package]
+name = "rupirate-schedule-monitor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Monitor scheduled tasks for Laravel Rust: record every run, spot failures and missed runs, Spatie Schedule Monitor style."
+keywords = ["laravel", "laravel-rust", "schedule", "monitoring"]
+
+[lib]
+name = "rupirate_schedule_monitor"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false }

@@ -1,0 +1,12 @@
+[package]
+name = "rupirate-temporary-directory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Managed temporary directories with automatic cleanup."
+
+[lib]
+name = "rupirate_temporary_directory"
+
+[dependencies]
+thiserror = "2"

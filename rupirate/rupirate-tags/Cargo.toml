@@ -1,0 +1,21 @@
+[package]
+name = "rupirate-tags"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Tag models for Laravel Rust, Spatie Tags style."
+keywords = ["laravel", "laravel-rust", "tags", "tagging"]
+
+[lib]
+name = "rupirate_tags"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite"] }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite"] }
+tokio = { version = "1", features = ["macros", "rt"] }

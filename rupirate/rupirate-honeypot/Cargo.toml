@@ -1,0 +1,23 @@
+[package]
+name = "rupirate-honeypot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Spam protection for forms with a honeypot field and a time check, for Laravel Rust. A port of spatie/laravel-honeypot."
+keywords = ["laravel", "laravel-rust"]
+
+[lib]
+name = "rupirate_honeypot"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

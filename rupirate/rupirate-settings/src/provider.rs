@@ -1,0 +1,44 @@
+use laravel::config::{Config, Env};
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
+
+use crate::commands::{ForgetSetting, GetSetting, ListSettings, SetSetting};
+use crate::config::SettingsConfig;
+use crate::settings::Settings;
+
+/// Entry point for the settings package.
+///
+/// Install it in an application with:
+///
+/// ```ignore
+/// Application::configure().with_providers(|providers| {
+///     providers.add(rupirate_settings::SettingsServiceProvider);
+/// })
+/// ```
+///
+/// Then resolve [`Settings`] from the container, and run `migrate` once
+/// so the `settings` table exists.
+pub struct SettingsServiceProvider;
+
+impl ServiceProvider for SettingsServiceProvider {
+    fn config(&self, config: &mut Config, env: &Env) {
+        config.discover(env!("CARGO_CRATE_NAME"), env);
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        app.singleton(|app| async move {
+            Ok(Settings::new(
+                app.config().section::<SettingsConfig>().clone(),
+            ))
+        });
+
+        app.migrations()
+            .add(laravel::db::migrations!("database/migrations"));
+
+        app.commands()
+            .add::<ListSettings>()
+            .add::<GetSetting>()
+            .add::<SetSetting>()
+            .add::<ForgetSetting>();
+    }
+}

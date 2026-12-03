@@ -1,0 +1,13 @@
+[package]
+name = "rupirate-pdf-to-text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Extract plain text from PDF files."
+
+[lib]
+name = "rupirate_pdf_to_text"
+
+[dependencies]
+lopdf = "0.35"
+thiserror = "2"

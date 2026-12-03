@@ -1,0 +1,17 @@
+[package]
+name = "rupirate-inspire"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A tiny example package for Laravel Rust: random inspirational quotes as a service, route, view and console command. Template for all rupirate packages."
+keywords = ["laravel", "laravel-rust"]
+
+[lib]
+name = "rupirate_inspire"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["minijinja"] }
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["minijinja"] }

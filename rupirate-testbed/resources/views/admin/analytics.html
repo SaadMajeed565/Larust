@@ -1,0 +1,15 @@
+{% extends "layouts/app.html" %}
+{% block title %}Analytics — Rupirate Testbed{% endblock %}
+{% block content %}
+<h1>Analytics (last 7 days)</h1>
+<p>Visitors: <strong>{{ visitors }}</strong> · Page views: <strong>{{ page_views }}</strong></p>
+<h2>Most visited pages</h2>
+<table>
+    <tr><th>Page</th><th>Title</th><th>Views</th></tr>
+    {% for p in pages %}
+    <tr><td>{{ p.path }}</td><td>{{ p.title }}</td><td>{{ p.page_views }}</td></tr>
+    {% else %}
+    <tr><td colspan="3" class="muted">No data.</td></tr>
+    {% endfor %}
+</table>
+{% endblock %}

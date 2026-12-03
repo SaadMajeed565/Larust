@@ -1,0 +1,12 @@
+[package]
+name = "rupirate-browsershot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless-Chrome screenshots and PDFs via the Chrome CLI."
+
+[lib]
+name = "rupirate_browsershot"
+
+[dependencies]
+thiserror = "2"

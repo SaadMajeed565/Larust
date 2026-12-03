@@ -1,0 +1,114 @@
+//! The `Media` row and image conversions — pure logic, no framework.
+
+use image::ImageFormat;
+use std::io::Cursor;
+
+/// One attached file. `model_type` / `model_id` identify the owning model
+/// (e.g. `post` / `42`), `collection_name` groups attachments
+/// (`"images"`, `"downloads"`, ...), like Spatie Media Library.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, laravel::db::FromRow)]
+pub struct Media {
+    pub id: i64,
+    pub model_type: String,
+    pub model_id: i64,
+    pub collection_name: String,
+    pub name: String,
+    pub file_name: String,
+    pub mime_type: Option<String>,
+    pub disk: String,
+    pub size: i64,
+    /// JSON array of conversion names generated for this file.
+    #[db(json)]
+    pub conversions: Option<Vec<String>>,
+    pub order_column: i64,
+    pub created_at: laravel::time::Timestamp,
+    pub updated_at: laravel::time::Timestamp,
+}
+
+/// One image conversion: a resized variant of an image, e.g. a thumbnail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversion {
+    /// Conversion name, used in the file name and URL.
+    pub name: String,
+    /// Maximum width / height; the image is scaled to fit inside the box.
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Conversion {
+    pub fn new(name: impl Into<String>, width: u32, height: u32) -> Self {
+        Self { name: name.into(), width, height }
+    }
+
+    /// File name of the converted file, e.g. `thumb-photo.jpg`.
+    pub fn file_name(&self, original: &str) -> String {
+        format!("{}-{}", self.name, original)
+    }
+}
+
+/// The conversions generated for every image by default.
+pub fn default_conversions() -> Vec<Conversion> {
+    vec![
+        Conversion::new("thumb", 150, 150),
+        Conversion::new("preview", 800, 800),
+    ]
+}
+
+/// Whether a MIME type is an image we can generate conversions for.
+pub fn is_image_mime(mime_type: Option<&str>) -> bool {
+    mime_type.is_some_and(|m| m.starts_with("image/"))
+}
+
+/// Resize `bytes` (any format the `image` crate reads) to fit inside the
+/// conversion's box, returning PNG bytes. Returns an error when the bytes
+/// are not a readable image.
+pub fn generate_conversion(bytes: &[u8], conversion: &Conversion) -> Result<Vec<u8>, String> {
+    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let resized = img.thumbnail(conversion.width, conversion.height);
+    let mut out = Cursor::new(Vec::new());
+    resized
+        .write_to(&mut out, ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png_bytes(width: u32, height: u32) -> Vec<u8> {
+        let img = image::RgbImage::new(width, height);
+        let mut out = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut out, ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn conversion_file_name_prefixes_the_name() {
+        assert_eq!(Conversion::new("thumb", 150, 150).file_name("photo.jpg"), "thumb-photo.jpg");
+    }
+
+    #[test]
+    fn image_mime_detection() {
+        assert!(is_image_mime(Some("image/png")));
+        assert!(is_image_mime(Some("image/jpeg")));
+        assert!(!is_image_mime(Some("application/pdf")));
+        assert!(!is_image_mime(None));
+    }
+
+    #[test]
+    fn conversion_resizes_inside_the_box() {
+        let bytes = png_bytes(400, 200);
+        let out = generate_conversion(&bytes, &Conversion::new("thumb", 100, 100)).unwrap();
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!(img.width(), 100);
+        assert_eq!(img.height(), 50);
+    }
+
+    #[test]
+    fn conversion_rejects_non_images() {
+        assert!(generate_conversion(b"not an image", &Conversion::new("thumb", 100, 100)).is_err());
+    }
+}

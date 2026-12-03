@@ -1,0 +1,15 @@
+{% extends "layouts/app.html" %}
+{% block title %}Blog — Rupirate Testbed{% endblock %}
+{% block content %}
+<h1>Blog</h1>
+<p class="muted">Latest published posts.</p>
+{% for post in posts.data %}
+<article>
+    <h2><a href="/blog/{{ post.slug }}">{{ post.title }}</a></h2>
+    <p class="muted">{{ post.published_at }} · {{ post.status }}</p>
+    <p>{{ post.excerpt }}</p>
+</article>
+{% else %}
+<p>No posts yet. Run <code>laravel testbed:seed</code>.</p>
+{% endfor %}
+{% endblock %}

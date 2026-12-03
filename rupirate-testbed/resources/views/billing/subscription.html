@@ -1,0 +1,12 @@
+{% extends "layouts/app.html" %}
+{% block title %}Subscription — Rupirate Testbed{% endblock %}
+{% block content %}
+<h1>Subscription</h1>
+{% if sub %}
+<p>Price: {{ sub.price_id }} · Status: {{ sub.status }}</p>
+<p>Current period: {{ period_days }} days.</p>
+{% else %}
+<p class="muted">No active subscription.</p>
+{% endif %}
+<p><a href="/billing/checkout">Checkout (Cashier)</a></p>
+{% endblock %}

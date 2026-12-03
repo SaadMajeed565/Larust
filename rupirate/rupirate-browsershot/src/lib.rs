@@ -1,0 +1,277 @@
+//! Headless-Chrome screenshots and PDFs via the Chrome CLI.
+//!
+//! Mirrors the idea of Spatie's Browsershot: a fluent builder that shells
+//! out to a headless Chrome binary. The binary path is configurable, so the
+//! crate works with `google-chrome`, `chromium`, or any Chromium-compatible
+//! binary. Everything that does not need Chrome — command construction and
+//! error handling — is fully testable without the tool installed.
+//!
+//! ```rust
+//! use rupirate_browsershot::Browsershot;
+//!
+//! let shot = Browsershot::url("https://example.com")
+//!     .window_size(1280, 800)
+//!     .chrome_binary("google-chrome");
+//! // let path = shot.screenshot("example.png").unwrap();
+//! ```
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use thiserror::Error;
+
+/// Errors that can occur while driving headless Chrome.
+#[derive(Debug, Error)]
+pub enum BrowsershotError {
+    /// The configured Chrome binary could not be found or started.
+    #[error("chrome binary not found or not executable: {0}")]
+    BinaryNotFound(String),
+    /// Chrome ran but exited with a non-zero status.
+    #[error("chrome exited with status {status}: {stderr}")]
+    CommandFailed {
+        /// The process exit status.
+        status: std::process::ExitStatus,
+        /// Anything Chrome wrote to stderr.
+        stderr: String,
+    },
+    /// A plain I/O error (e.g. the output path is not writable).
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// What kind of output to produce.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputKind {
+    /// A PNG screenshot (`--screenshot`).
+    Screenshot,
+    /// A PDF (`--print-to-pdf`).
+    Pdf,
+}
+
+/// Fluent builder for a headless-Chrome capture.
+#[derive(Debug, Clone)]
+pub struct Browsershot {
+    url: String,
+    chrome_binary: String,
+    window_width: u32,
+    window_height: u32,
+    timeout_ms: Option<u64>,
+    device_scale_factor: Option<f64>,
+    hide_scrollbars: bool,
+    extra_args: Vec<String>,
+}
+
+impl Browsershot {
+    /// Capture the page at `url`.
+    pub fn url(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            chrome_binary: default_chrome_binary().to_string(),
+            window_width: 1280,
+            window_height: 800,
+            timeout_ms: None,
+            device_scale_factor: None,
+            hide_scrollbars: false,
+            extra_args: Vec::new(),
+        }
+    }
+
+    /// Capture raw HTML as a page instead of fetching a URL.
+    pub fn html(html: impl Into<String>) -> Self {
+        let encoded = urlencode(&html.into());
+        Self::url(format!("data:text/html;charset=utf-8,{encoded}"))
+    }
+
+    /// Override the Chrome binary (default: `google-chrome`).
+    pub fn chrome_binary(mut self, binary: impl Into<String>) -> Self {
+        self.chrome_binary = binary.into();
+        self
+    }
+
+    /// Viewport size in CSS pixels.
+    pub fn window_size(mut self, width: u32, height: u32) -> Self {
+        self.window_width = width;
+        self.window_height = height;
+        self
+    }
+
+    /// Give up if the page has not loaded within `timeout_ms` milliseconds.
+    pub fn timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.timeout_ms = Some(timeout_ms);
+        self
+    }
+
+    /// Device scale factor, e.g. `2.0` for a retina screenshot.
+    pub fn device_scale_factor(mut self, factor: f64) -> Self {
+        self.device_scale_factor = Some(factor);
+        self
+    }
+
+    /// Hide scrollbars in the capture.
+    pub fn hide_scrollbars(mut self) -> Self {
+        self.hide_scrollbars = true;
+        self
+    }
+
+    /// Pass an extra raw argument to Chrome, e.g. `--no-sandbox`.
+    pub fn arg(mut self, arg: impl Into<String>) -> Self {
+        self.extra_args.push(arg.into());
+        self
+    }
+
+    /// The full argument list that will be passed to Chrome (excluding the
+    /// binary itself). Exposed so callers and tests can inspect it.
+    pub fn command_args(&self, kind: OutputKind, output: &Path) -> Vec<String> {
+        let mut args = vec![
+            "--headless".to_string(),
+            "--disable-gpu".to_string(),
+            format!("--window-size={},{}", self.window_width, self.window_height),
+        ];
+        if let Some(factor) = self.device_scale_factor {
+            args.push(format!("--force-device-scale-factor={factor}"));
+        }
+        if self.hide_scrollbars {
+            args.push("--hide-scrollbars".to_string());
+        }
+        if let Some(timeout) = self.timeout_ms {
+            args.push(format!("--timeout={timeout}"));
+        }
+        args.extend(self.extra_args.iter().cloned());
+        match kind {
+            OutputKind::Screenshot => {
+                args.push(format!("--screenshot={}", output.display()));
+            }
+            OutputKind::Pdf => {
+                args.push(format!("--print-to-pdf={}", output.display()));
+            }
+        }
+        args.push(self.url.clone());
+        args
+    }
+
+    /// Take a PNG screenshot, writing it to `output`.
+    pub fn screenshot(&self, output: impl AsRef<Path>) -> Result<PathBuf, BrowsershotError> {
+        self.run(OutputKind::Screenshot, output.as_ref())
+    }
+
+    /// Render the page to a PDF, writing it to `output`.
+    pub fn pdf(&self, output: impl AsRef<Path>) -> Result<PathBuf, BrowsershotError> {
+        self.run(OutputKind::Pdf, output.as_ref())
+    }
+
+    /// Dump the rendered DOM as HTML and return it as a string.
+    pub fn body_html(&self) -> Result<String, BrowsershotError> {
+        let args = vec![
+            "--headless".to_string(),
+            "--disable-gpu".to_string(),
+            "--dump-dom".to_string(),
+            self.url.clone(),
+        ];
+        let output = self.execute(args)?;
+        String::from_utf8(output.stdout).map_err(|e| BrowsershotError::CommandFailed {
+            status: output.status,
+            stderr: format!("chrome returned non-UTF-8 output: {e}"),
+        })
+    }
+
+    fn run(&self, kind: OutputKind, output: &Path) -> Result<PathBuf, BrowsershotError> {
+        let args = self.command_args(kind, output);
+        let result = self.execute(args)?;
+        if !result.status.success() {
+            return Err(BrowsershotError::CommandFailed {
+                status: result.status,
+                stderr: String::from_utf8_lossy(&result.stderr).into_owned(),
+            });
+        }
+        Ok(output.to_path_buf())
+    }
+
+    fn execute(&self, args: Vec<String>) -> Result<std::process::Output, BrowsershotError> {
+        Command::new(&self.chrome_binary)
+            .args(&args)
+            .output()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => {
+                    BrowsershotError::BinaryNotFound(self.chrome_binary.clone())
+                }
+                _ => BrowsershotError::Io(e),
+            })
+    }
+}
+
+/// The default Chrome binary name for this platform.
+pub fn default_chrome_binary() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    } else {
+        "google-chrome"
+    }
+}
+
+/// Percent-encode a string for use in a `data:` URL (RFC 3986 unreserved
+/// characters are left alone).
+fn urlencode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for &b in input.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screenshot_args_include_window_and_output() {
+        let args = Browsershot::url("https://example.com")
+            .window_size(800, 600)
+            .command_args(OutputKind::Screenshot, Path::new("/tmp/out.png"));
+        assert!(args.contains(&"--headless".to_string()));
+        assert!(args.contains(&"--window-size=800,600".to_string()));
+        assert!(args.contains(&"--screenshot=/tmp/out.png".to_string()));
+        assert_eq!(args.last().unwrap(), "https://example.com");
+    }
+
+    #[test]
+    fn pdf_args_use_print_to_pdf() {
+        let args = Browsershot::url("https://example.com")
+            .command_args(OutputKind::Pdf, Path::new("/tmp/out.pdf"));
+        assert!(args.contains(&"--print-to-pdf=/tmp/out.pdf".to_string()));
+        assert!(!args.iter().any(|a| a.starts_with("--screenshot")));
+    }
+
+    #[test]
+    fn extra_args_and_options_are_included() {
+        let args = Browsershot::url("https://example.com")
+            .hide_scrollbars()
+            .device_scale_factor(2.0)
+            .timeout_ms(5000)
+            .arg("--no-sandbox")
+            .command_args(OutputKind::Screenshot, Path::new("/tmp/o.png"));
+        assert!(args.contains(&"--hide-scrollbars".to_string()));
+        assert!(args.contains(&"--force-device-scale-factor=2".to_string()));
+        assert!(args.contains(&"--timeout=5000".to_string()));
+        assert!(args.contains(&"--no-sandbox".to_string()));
+    }
+
+    #[test]
+    fn html_source_becomes_a_data_url() {
+        let shot = Browsershot::html("<h1>Hi</h1>");
+        assert!(shot.url.starts_with("data:text/html"));
+        assert!(shot.url.contains("%3Ch1%3E"));
+    }
+
+    #[test]
+    fn missing_binary_reports_binary_not_found() {
+        let err = Browsershot::url("https://example.com")
+            .chrome_binary("definitely-not-a-real-chrome-binary-xyz")
+            .screenshot("/tmp/never.png")
+            .unwrap_err();
+        assert!(matches!(err, BrowsershotError::BinaryNotFound(_)));
+    }
+}

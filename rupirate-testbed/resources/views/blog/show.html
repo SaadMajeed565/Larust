@@ -1,0 +1,9 @@
+{% extends "layouts/app.html" %}
+{% block title %}{{ post.title }} — Rupirate Testbed{% endblock %}
+{% block head %}{{ schema|safe }}{% endblock %}
+{% block content %}
+<h1>{{ post.title }}</h1>
+<p class="muted">English title: {{ title_en }}</p>
+{{ body_html|safe }}
+<p class="muted"><a href="/blog">← All posts</a></p>
+{% endblock %}

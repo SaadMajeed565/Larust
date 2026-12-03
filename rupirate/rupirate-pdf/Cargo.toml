@@ -1,0 +1,20 @@
+[package]
+name = "rupirate-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PDF from HTML or URL via a headless browser, Browsershot-style, for Laravel Rust (Spatie PDF style API)."
+keywords = ["laravel", "laravel-rust", "pdf", "browsershot", "chrome"]
+
+[lib]
+name = "rupirate_pdf"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+thiserror = "2"
+tokio = { version = "1", features = ["process", "time", "fs", "io-util"] }
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+tokio = { version = "1", features = ["macros", "rt"] }

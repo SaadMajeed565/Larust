@@ -1,0 +1,18 @@
+[package]
+name = "rupirate-sitemap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "XML sitemaps for Laravel Rust: build urlsets and sitemap indexes by hand or by crawling the site, Spatie Sitemap style."
+keywords = ["laravel", "laravel-rust", "sitemap", "seo", "xml"]
+
+[lib]
+name = "rupirate_sitemap"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+thiserror = "2"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false }

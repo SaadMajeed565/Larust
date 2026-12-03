@@ -1,0 +1,12 @@
+[package]
+name = "rupirate-robots-txt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Parse and generate robots.txt files."
+
+[lib]
+name = "rupirate_robots_txt"
+
+[dependencies]
+thiserror = "2"

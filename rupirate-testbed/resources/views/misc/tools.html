@@ -1,0 +1,25 @@
+{% extends "layouts/app.html" %}
+{% block title %}Tools — Rupirate Testbed{% endblock %}
+{% block content %}
+<h1>Tools</h1>
+<ul>
+    <li>Google Calendar link: <a href="{{ google_link }}">Add to Google Calendar</a></li>
+    <li>ICS: <pre>{{ ics }}</pre></li>
+    <li>Christmas 2026 is a US holiday: {{ christmas }}</li>
+    <li>US holidays in 2026: {{ us_holidays }}</li>
+    <li>Open now (Mon 10:00): {{ open_now }}</li>
+    <li>Signed URL: <a href="{{ signed }}">{{ signed }}</a> (verified expires: {{ verified }})</li>
+    <li>Temp dir used and deleted: {{ tmp_path }}</li>
+</ul>
+<h2>OG image (SVG)</h2>
+{{ og_svg|safe }}
+<h2>More tools</h2>
+<ul>
+    <li><a href="/tools/dump">SQLite dump (db-dumper)</a></li>
+    <li><a href="/tools/ssl">SSL certificate check</a></li>
+    <li><a href="/tools/screenshot">Browsershot screenshot (needs Chrome)</a></li>
+    <li><a href="/tools/pdf">Chrome PDF (needs Chrome)</a></li>
+    <li><a href="/tools/lighthouse">Lighthouse audit (needs Chrome)</a></li>
+    <li><a href="/contact">Contact form (honeypot)</a></li>
+</ul>
+{% endblock %}

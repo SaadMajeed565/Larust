@@ -1,0 +1,13 @@
+{% extends "layouts/app.html" %}
+{% block title %}My media — Rupirate Testbed{% endblock %}
+{% block content %}
+<h1>My media</h1>
+<table>
+    <tr><th>ID</th><th>Name</th><th>File</th><th>Size</th></tr>
+    {% for m in items %}
+    <tr><td>{{ m.id }}</td><td>{{ m.name }}</td><td>{{ m.file_name }}</td><td>{{ m.size }}</td></tr>
+    {% else %}
+    <tr><td colspan="4" class="muted">No media yet.</td></tr>
+    {% endfor %}
+</table>
+{% endblock %}

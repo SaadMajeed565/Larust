@@ -1,0 +1,23 @@
+[package]
+name = "rupirate-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Typed, cached key-value settings for Laravel Rust, backed by the database (spatie/laravel-settings for Rust)."
+keywords = ["laravel", "laravel-rust", "settings"]
+
+[lib]
+name = "rupirate_settings"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

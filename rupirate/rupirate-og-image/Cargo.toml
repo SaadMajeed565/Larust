@@ -1,0 +1,22 @@
+[package]
+name = "rupirate-og-image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Open Graph images for Laravel Rust: render 1200x630 social-share images (PNG or SVG) with a title and subtitle, Spatie OG Image style."
+keywords = ["laravel", "laravel-rust", "og-image", "open-graph"]
+
+[lib]
+name = "rupirate_og_image"
+path = "src/lib.rs"
+
+[dependencies]
+ab_glyph = "0.2"
+image = "0.25"
+laravel-rust = { version = "0.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+image = "0.25"
+laravel-rust = { version = "0.1", default-features = false }

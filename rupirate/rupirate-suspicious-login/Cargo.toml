@@ -1,0 +1,18 @@
+[package]
+name = "rupirate-suspicious-login"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Detect logins from new devices or locations for Laravel Rust, Spatie Suspicious Login style."
+keywords = ["laravel", "laravel-rust", "security", "login", "suspicious-login"]
+
+[lib]
+name = "rupirate_suspicious_login"
+path = "src/lib.rs"
+
+[dependencies]
+laravel-rust = { version = "0.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false }

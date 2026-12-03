@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Authorize {{ client_name }}</title>
+</head>
+<body>
+  <main>
+    <h1>Authorize {{ client_name }}</h1>
+    <p><strong>{{ client_name }}</strong> is asking for access to your account.</p>
+    {% if scopes %}
+    <p>It will be able to:</p>
+    <ul>
+      {% for scope in scopes %}
+      <li>{{ scope }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <form method="post" action="{{ action_url }}">
+      {{ csrf_field() }}
+      <input type="hidden" name="client_id" value="{{ client_id }}">
+      <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}">
+      <input type="hidden" name="scope" value="{{ scopes | join(" ") }}">
+      <input type="hidden" name="state" value="{{ state }}">
+      <input type="hidden" name="code_challenge" value="{{ code_challenge }}">
+      <input type="hidden" name="code_challenge_method" value="{{ code_challenge_method }}">
+      <button type="submit" name="decision" value="allow">Authorize</button>
+      <button type="submit" name="decision" value="deny">Deny</button>
+    </form>
+  </main>
+</body>
+</html>

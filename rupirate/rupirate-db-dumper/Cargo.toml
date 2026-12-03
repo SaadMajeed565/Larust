@@ -1,0 +1,12 @@
+[package]
+name = "rupirate-db-dumper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Dump MySQL, PostgreSQL and SQLite databases via their CLI tools."
+
+[lib]
+name = "rupirate_db_dumper"
+
+[dependencies]
+thiserror = "2"
