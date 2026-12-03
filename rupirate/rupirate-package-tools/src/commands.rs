@@ -53,7 +53,14 @@ pub async fn make_package(
     }
 
     let dir = match path {
-        Some(path) => std::path::PathBuf::from(path).join(package.name()),
+        Some(path) => {
+            if path.as_os_str().as_encoded_bytes().contains(&0) {
+                return Err(laravel::Error::msg(
+                    "path must not contain NUL bytes",
+                ));
+            }
+            std::path::PathBuf::from(path).join(package.name())
+        }
         None => std::path::PathBuf::from(package.name()),
     };
     let files = package

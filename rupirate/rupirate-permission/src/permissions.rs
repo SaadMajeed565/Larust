@@ -182,6 +182,7 @@ impl Permissions {
     }
 
     pub async fn find_role(&self, name: &str, guard: &str) -> laravel::Result<Option<Role>> {
+        let name = normalize_name(name, "role")?;
         db::query!(
             "SELECT id, name, guard_name, created_at, updated_at FROM roles WHERE name = {name} AND guard_name = {guard}"
         )
@@ -194,6 +195,7 @@ impl Permissions {
         name: &str,
         guard: &str,
     ) -> laravel::Result<Option<Permission>> {
+        let name = normalize_name(name, "permission")?;
         db::query!(
             "SELECT id, name, guard_name, created_at, updated_at FROM permissions WHERE name = {name} AND guard_name = {guard}"
         )
@@ -230,19 +232,21 @@ impl Permissions {
     }
 
     async fn require_role(&self, name: &str, guard: &str) -> laravel::Result<Role> {
+        let name = normalize_name(name, "role")?;
         if self.create_on_assign {
-            return self.create_role(name, Some(guard)).await;
+            return self.create_role(&name, Some(guard)).await;
         }
-        self.find_role(name, guard)
+        self.find_role(&name, guard)
             .await?
             .ok_or_else(|| laravel::Error::msg(format!("role `{name}` does not exist for guard `{guard}`")))
     }
 
     async fn require_permission(&self, name: &str, guard: &str) -> laravel::Result<Permission> {
+        let name = normalize_name(name, "permission")?;
         if self.create_on_assign {
-            return self.create_permission(name, Some(guard)).await;
+            return self.create_permission(&name, Some(guard)).await;
         }
-        self.find_permission(name, guard).await?.ok_or_else(|| {
+        self.find_permission(&name, guard).await?.ok_or_else(|| {
             laravel::Error::msg(format!(
                 "permission `{name}` does not exist for guard `{guard}`"
             ))
@@ -262,7 +266,8 @@ impl Permissions {
         guard: Option<&str>,
     ) -> laravel::Result<()> {
         let guard = self.guard(guard);
-        let role = self.require_role(role_name, guard).await?;
+        let role_name = normalize_name(role_name, "role")?;
+        let role = self.require_role(&role_name, guard).await?;
         let role_id = role.id;
         // Primary key on the pivot makes duplicates impossible; treat a
         // unique-violation as "already assigned".
@@ -319,7 +324,8 @@ impl Permissions {
         // Resolve first so a missing name fails before we delete anything.
         let mut role_ids = Vec::with_capacity(roles.len());
         for name in roles {
-            role_ids.push(self.require_role(name, guard).await?.id);
+            let name = normalize_name(name, "role")?;
+            role_ids.push(self.require_role(&name, guard).await?.id);
         }
         let guard = guard.to_owned();
 
@@ -332,11 +338,11 @@ impl Permissions {
             .await?;
 
             for role_id in &role_ids {
-                let _ = db::query!(
+                db::query!(
                     "INSERT INTO model_has_roles (role_id, model_type, model_id) VALUES ({role_id}, {model_type}, {model_id})"
                 )
                 .insert()
-                .await;
+                .await?;
             }
             Ok(())
         })
@@ -355,7 +361,8 @@ impl Permissions {
         guard: Option<&str>,
     ) -> laravel::Result<()> {
         let guard = self.guard(guard);
-        let permission = self.require_permission(permission_name, guard).await?;
+        let permission_name = normalize_name(permission_name, "permission")?;
+        let permission = self.require_permission(&permission_name, guard).await?;
         let permission_id = permission.id;
         if let Err(error) = db::query!(
             "INSERT INTO model_has_permissions (permission_id, model_type, model_id) VALUES ({permission_id}, {model_type}, {model_id})"
@@ -409,7 +416,8 @@ impl Permissions {
         let guard = self.guard(guard);
         let mut permission_ids = Vec::with_capacity(permissions.len());
         for name in permissions {
-            permission_ids.push(self.require_permission(name, guard).await?.id);
+            let name = normalize_name(name, "permission")?;
+            permission_ids.push(self.require_permission(&name, guard).await?.id);
         }
         let guard = guard.to_owned();
 
@@ -421,11 +429,11 @@ impl Permissions {
             .await?;
 
             for permission_id in &permission_ids {
-                let _ = db::query!(
+                db::query!(
                     "INSERT INTO model_has_permissions (permission_id, model_type, model_id) VALUES ({permission_id}, {model_type}, {model_id})"
                 )
                 .insert()
-                .await;
+                .await?;
             }
             Ok(())
         })
@@ -443,8 +451,16 @@ impl Permissions {
         guard: Option<&str>,
     ) -> laravel::Result<()> {
         let guard = self.guard(guard);
-        let role = self.require_role(role_name, guard).await?;
-        let permission = self.require_permission(permission_name, guard).await?;
+        let role_name = normalize_name(role_name, "role")?;
+        let permission_name = normalize_name(permission_name, "permission")?;
+        let role = self.require_role(&role_name, guard).await?;
+        let permission = self.require_permission(&permission_name, guard).await?;
+        if role.guard_name != permission.guard_name {
+            return Err(laravel::Error::msg(format!(
+                "role `{role_name}` (guard `{}`) and permission `{permission_name}` (guard `{}`) must use the same guard",
+                role.guard_name, permission.guard_name
+            )));
+        }
         let (role_id, permission_id) = (role.id, permission.id);
         if let Err(error) = db::query!(
             "INSERT INTO role_has_permissions (role_id, permission_id) VALUES ({role_id}, {permission_id})"
@@ -550,6 +566,7 @@ impl Permissions {
         role: &str,
         guard: Option<&str>,
     ) -> laravel::Result<bool> {
+        let role = normalize_name(role, "role")?;
         Ok(self
             .roles_of(model_type, model_id, guard)
             .await?
@@ -564,11 +581,15 @@ impl Permissions {
         roles: &[&str],
         guard: Option<&str>,
     ) -> laravel::Result<bool> {
+        let roles: Vec<String> = roles
+            .iter()
+            .map(|name| normalize_name(name, "role"))
+            .collect::<laravel::Result<_>>()?;
         Ok(self
             .roles_of(model_type, model_id, guard)
             .await?
             .iter()
-            .any(|r| roles.contains(&r.name.as_str())))
+            .any(|r| roles.iter().any(|wanted| wanted == &r.name)))
     }
 
     /// `true` when the model has every listed role. An empty list is
@@ -580,6 +601,10 @@ impl Permissions {
         roles: &[&str],
         guard: Option<&str>,
     ) -> laravel::Result<bool> {
+        let roles: Vec<String> = roles
+            .iter()
+            .map(|name| normalize_name(name, "role"))
+            .collect::<laravel::Result<_>>()?;
         let mine = self.roles_of(model_type, model_id, guard).await?;
         Ok(roles
             .iter()
@@ -594,6 +619,7 @@ impl Permissions {
         permission: &str,
         guard: Option<&str>,
     ) -> laravel::Result<bool> {
+        let permission = normalize_name(permission, "permission")?;
         Ok(self
             .permissions_of(model_type, model_id, guard)
             .await?
@@ -620,11 +646,15 @@ impl Permissions {
         permissions: &[&str],
         guard: Option<&str>,
     ) -> laravel::Result<bool> {
+        let permissions: Vec<String> = permissions
+            .iter()
+            .map(|name| normalize_name(name, "permission"))
+            .collect::<laravel::Result<_>>()?;
         Ok(self
             .permissions_of(model_type, model_id, guard)
             .await?
             .iter()
-            .any(|p| permissions.contains(&p.name.as_str())))
+            .any(|p| permissions.iter().any(|wanted| wanted == &p.name)))
     }
 
     /// `true` when the model has every listed permission. An empty list is
@@ -636,6 +666,10 @@ impl Permissions {
         permissions: &[&str],
         guard: Option<&str>,
     ) -> laravel::Result<bool> {
+        let permissions: Vec<String> = permissions
+            .iter()
+            .map(|name| normalize_name(name, "permission"))
+            .collect::<laravel::Result<_>>()?;
         let mine = self.permissions_of(model_type, model_id, guard).await?;
         Ok(permissions
             .iter()

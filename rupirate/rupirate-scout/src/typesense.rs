@@ -10,6 +10,7 @@
 //! [`TypesenseEngine::with_query_by`].
 
 use std::collections::HashMap;
+use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::RwLock;
@@ -17,7 +18,9 @@ use std::sync::RwLock;
 use laravel::http::client::{self, PendingRequest};
 use serde_json::{json, Map, Value as Json};
 
-use crate::engine::{Document, Engine, Filter, Hit, Operator, Results, Sort};
+use crate::engine::{
+    clamp_search_limit, Document, Engine, Filter, Hit, Operator, Results, Sort,
+};
 use crate::http::{found, segment, successful};
 
 /// A Typesense engine: the server's host, port, protocol, and API key.
@@ -29,6 +32,17 @@ pub struct TypesenseEngine {
     /// The text fields to search, per collection, as learned from indexed
     /// documents or set explicitly.
     query_by: RwLock<HashMap<String, Vec<String>>>,
+}
+
+impl fmt::Debug for TypesenseEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TypesenseEngine")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("protocol", &self.protocol)
+            .field("api_key", &"[redacted]")
+            .finish_non_exhaustive()
+    }
 }
 
 impl TypesenseEngine {
@@ -170,7 +184,7 @@ impl Engine for TypesenseEngine {
     ) -> Pin<Box<dyn Future<Output = laravel::Result<Results>> + Send + 'a>> {
         Box::pin(async move {
             let query_by = self.query_by(index)?.join(",");
-            let limit = limit.max(1);
+            let limit = clamp_search_limit(limit);
             let page = offset / limit + 1;
             let per_page = limit + offset % limit;
             let mut body = Map::new();

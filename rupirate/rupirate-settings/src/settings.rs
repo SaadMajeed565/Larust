@@ -22,6 +22,10 @@ pub enum SettingsError {
     /// The key isn't a valid dotted path (see [`validate_key`]).
     #[error("invalid settings key `{0}`: keys are dotted paths of letters, digits, `_` and `-`")]
     InvalidKey(String),
+    /// A prefix for [`Settings::forget_with_prefix`] / [`Settings::all_with_prefix`] is empty
+    /// or contains characters that aren't allowed in keys.
+    #[error("invalid settings prefix `{0}`: prefixes must be non-empty dotted paths (a trailing `.` is allowed)")]
+    InvalidPrefix(String),
 }
 
 /// The settings service. Resolve it from the container, or build one
@@ -141,9 +145,9 @@ impl Settings {
         let value = self.get_raw(key).await?;
         match value {
             None => Ok(None),
-            Some(value) => serde_json::from_value(value).map(Some).map_err(|error| {
+            Some(value) => serde_json::from_value(value).map(Some).map_err(|_| {
                 laravel::Error::msg(format!(
-                    "setting `{key}` isn't a {}: {error}",
+                    "setting `{key}` isn't a {}",
                     std::any::type_name::<T>()
                 ))
             }),
@@ -182,8 +186,8 @@ impl Settings {
     /// a database error.
     pub async fn set<T: Serialize>(&self, key: &str, value: T) -> laravel::Result<()> {
         validate_key(key)?;
-        let value = serde_json::to_value(value).map_err(|error| {
-            laravel::Error::msg(format!("setting `{key}` can't be stored as JSON: {error}"))
+        let value = serde_json::to_value(value).map_err(|_| {
+            laravel::Error::msg(format!("setting `{key}` can't be stored as JSON"))
         })?;
         self.store.set(key, &value).await?;
         if self.cache_enabled {
@@ -230,6 +234,7 @@ impl Settings {
     /// trailing dot matches that exact key or `prefix.*` only — so
     /// `forget_with_prefix("mail")` does **not** delete `mailbox.host`.
     pub async fn forget_with_prefix(&self, prefix: &str) -> laravel::Result<usize> {
+        validate_prefix(prefix)?;
         let keys: Vec<String> = self
             .all()
             .await?
@@ -276,6 +281,7 @@ impl Settings {
     /// Every setting under `prefix` (same matching rules as
     /// [`forget_with_prefix`](Self::forget_with_prefix)).
     pub async fn all_with_prefix(&self, prefix: &str) -> laravel::Result<HashMap<String, Value>> {
+        validate_prefix(prefix)?;
         Ok(self
             .all()
             .await?
@@ -329,6 +335,23 @@ pub fn validate_key(key: &str) -> Result<(), SettingsError> {
         Err(SettingsError::InvalidKey(key.to_owned()))
     }
 }
+
+/// Prefix rules match [`validate_key`], but a trailing `.` is allowed (`mail.`).
+fn validate_prefix(prefix: &str) -> Result<(), SettingsError> {
+    if prefix.is_empty() {
+        return Err(SettingsError::InvalidPrefix(prefix.to_owned()));
+    }
+    let probe = if prefix.ends_with('.') {
+        format!("{prefix}x")
+    } else {
+        prefix.to_owned()
+    };
+    validate_key(&probe).map_err(|_| SettingsError::InvalidPrefix(prefix.to_owned()))
+}
+
+// `SettingsError` converts to `laravel::Error` via the framework's blanket
+// `From<E> where E: Into<anyhow::Error>` — do not add an explicit `From`
+// (it conflicts with that blanket).
 
 #[cfg(test)]
 mod tests {
@@ -442,5 +465,37 @@ mod tests {
         assert!(settings.set("bad key", 1).await.is_err());
         assert!(settings.get::<String>("bad key").await.is_err());
         assert!(settings.forget("bad key").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn empty_prefix_cannot_wipe_everything() {
+        let settings = Settings::in_memory();
+        settings.set("site.name", "Acme").await.unwrap();
+        settings.set("mail.from", "a@test").await.unwrap();
+        assert!(settings.forget_with_prefix("").await.is_err());
+        assert!(settings.all_with_prefix("").await.is_err());
+        assert_eq!(settings.all().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn wrong_type_errors_do_not_echo_the_stored_value() {
+        let settings = Settings::in_memory();
+        let secret = "super-secret-token-9f3c";
+        settings.set("auth.token", secret).await.unwrap();
+        let err = settings
+            .get::<i64>("auth.token")
+            .await
+            .expect_err("expected type mismatch");
+        let message = err.to_string();
+        assert!(!message.contains(secret));
+        assert!(message.contains("auth.token"));
+    }
+
+    #[test]
+    fn prefix_validation_allows_trailing_dot() {
+        assert!(validate_prefix("mail.").is_ok());
+        assert!(validate_prefix("mail").is_ok());
+        assert!(validate_prefix("").is_err());
+        assert!(validate_prefix("mail..").is_err());
     }
 }

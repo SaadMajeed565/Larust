@@ -17,6 +17,10 @@ use crate::document::{Info, OpenApi, Operation, Parameter, Server};
 /// already answers `HEAD`, and documenting it adds noise.
 const ANY_METHODS: [&str; 6] = ["get", "post", "put", "patch", "delete", "options"];
 
+/// Optional path segments multiply documented paths exponentially; cap work
+/// so a hostile route table cannot blow memory or CPU during export.
+const MAX_URI_EXPANSIONS: usize = 64;
+
 /// One route, in the shape the generator needs. The framework's
 /// [`RouteInfo`] converts into this, which keeps the generator pure and
 /// unit-testable without booting an application.
@@ -117,12 +121,23 @@ fn methods_of(route: &DocumentedRoute) -> Vec<String> {
 }
 
 /// Whether `uri` matches an exclude pattern: `prefix/*` matches a prefix,
-/// anything else matches exactly.
+/// anything else matches exactly. Trailing slashes on `uri` are ignored so
+/// `/up` excludes `/up/` as well.
 fn excluded(uri: &str, pattern: &str) -> bool {
+    let uri = normalize_path_for_exclude(uri);
     match pattern.strip_suffix("/*") {
         Some(prefix) => uri == prefix || uri.starts_with(&format!("{prefix}/")),
-        None => uri == pattern,
+        None => uri == pattern.trim_end_matches('/'),
     }
+}
+
+fn normalize_path_for_exclude(uri: &str) -> String {
+  let trimmed = uri.trim_end_matches('/');
+  if trimmed.is_empty() {
+    "/".to_owned()
+  } else {
+    trimmed.to_owned()
+  }
 }
 
 /// Expand optional path segments (`{id?}`) into one URI per combination:
@@ -140,6 +155,9 @@ fn expand_optional_params(uri: &str) -> Vec<String> {
             expanded.push(remove_segment(base, segment));
         }
         uris = expanded;
+        if uris.len() > MAX_URI_EXPANSIONS {
+            return vec![uri.to_owned()];
+        }
     }
     uris.sort();
     uris.dedup();
@@ -193,17 +211,41 @@ fn operation_for(
     }
 
     if operation.operation_id.is_none() {
-        let base = route.handler.replace("::", ".");
-        let count = used_operation_ids.entry(base.clone()).or_insert(0);
-        *count += 1;
-        operation.operation_id = Some(if *count == 1 {
-            base
-        } else {
-            format!("{base}.{}", method)
-        });
+        operation.operation_id = Some(default_operation_id(method, uri));
     }
+  disambiguate_operation_id(&mut operation, used_operation_ids);
 
     operation
+}
+
+/// Default `operationId` from HTTP method and URI slug (no handler module path).
+fn default_operation_id(method: &str, uri: &str) -> String {
+    let mut slug = method.to_owned();
+    for segment in uri.split('/').filter(|segment| !segment.is_empty()) {
+        slug.push('_');
+        if let Some(name) = segment
+            .strip_prefix('{')
+            .and_then(|rest| rest.strip_suffix('}'))
+        {
+            slug.push_str(name.trim_end_matches('?'));
+        } else {
+            slug.push_str(segment);
+        }
+    }
+    slug
+}
+
+/// Ensure every operation id in the document is unique (handles duplicates from
+/// custom metadata as well as auto-generated ids).
+fn disambiguate_operation_id(operation: &mut Operation, used_operation_ids: &mut HashMap<String, usize>) {
+    let Some(id) = operation.operation_id.as_ref() else {
+        return;
+    };
+    let count = used_operation_ids.entry(id.clone()).or_insert(0);
+    *count += 1;
+    if *count > 1 {
+        operation.operation_id = Some(format!("{id}__{count}"));
+    }
 }
 
 /// The `{name}` parameters of a URI, in order.
@@ -254,8 +296,9 @@ fn collect_tags(document: &mut OpenApi) {
 /// * rewrite `#/$defs/Name` references to `#/components/schemas/Name`,
 /// * drop stray `$schema` markers.
 pub fn normalize(document: &mut OpenApi) -> OpenApi {
-    let mut value =
-        serde_json::to_value(&*document).expect("an OpenAPI document always serializes");
+    let Ok(mut value) = serde_json::to_value(&*document) else {
+        return std::mem::take(document);
+    };
     let mut defs: BTreeMap<String, Value> = BTreeMap::new();
     collect_defs(&mut value, &mut defs);
     rewrite_refs(&mut value);
@@ -275,7 +318,7 @@ pub fn normalize(document: &mut OpenApi) -> OpenApi {
             schemas.entry(name).or_insert(schema);
         }
     }
-    serde_json::from_value(value).expect("a normalized document still deserializes")
+    serde_json::from_value(value).unwrap_or_else(|_| std::mem::take(document))
 }
 
 /// Move every `$defs` object in `value` into `defs`, removing the key.

@@ -99,6 +99,12 @@ impl Filter {
 /// Hard cap on a search window so a typo cannot pull unbounded hits.
 pub const MAX_SEARCH_LIMIT: u64 = 1_000;
 
+/// Clamp `limit` to a safe page size for every engine, including direct
+/// [`Engine::search`] calls that bypass [`Query::take`].
+pub fn clamp_search_limit(limit: u64) -> u64 {
+    limit.clamp(1, MAX_SEARCH_LIMIT)
+}
+
 /// Whether `name` is safe to interpolate into a Meilisearch / Algolia /
 /// Typesense filter or sort expression. Letters, digits, `_`, and `.`
 /// (nested attributes) only — spaces, quotes, and operators are rejected.
@@ -273,7 +279,7 @@ impl<'a> Query<'a> {
 
     /// Return at most `limit` matches (clamped to [`MAX_SEARCH_LIMIT`]).
     pub fn take(mut self, limit: u64) -> Self {
-        self.limit = limit.clamp(1, MAX_SEARCH_LIMIT);
+        self.limit = clamp_search_limit(limit);
         self
     }
 
@@ -302,7 +308,7 @@ impl<'a> Query<'a> {
                 &self.filters,
                 &self.sort,
                 self.offset,
-                self.limit.clamp(1, MAX_SEARCH_LIMIT),
+                clamp_search_limit(self.limit),
             )
             .await
     }
@@ -435,6 +441,14 @@ mod tests {
         let document = doc(7, "Hello", true);
         assert_eq!(document.to_json("objectID")["objectID"], 7);
         assert_eq!(document.to_json("id")["id"], 7);
+    }
+
+    #[test]
+    fn clamp_search_limit_bounds_page_size() {
+        assert_eq!(clamp_search_limit(0), 1);
+        assert_eq!(clamp_search_limit(50), 50);
+        assert_eq!(clamp_search_limit(MAX_SEARCH_LIMIT), MAX_SEARCH_LIMIT);
+        assert_eq!(clamp_search_limit(u64::MAX), MAX_SEARCH_LIMIT);
     }
 
     #[test]

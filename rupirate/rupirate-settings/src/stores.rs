@@ -13,6 +13,8 @@ use std::future::Future;
 use laravel::db;
 use serde_json::Value;
 
+use crate::settings::validate_key;
+
 /// One row of the settings table.
 #[derive(Debug, db::FromRow)]
 struct SettingRow {
@@ -76,8 +78,20 @@ impl SettingsStore for DatabaseStore {
         let rows = self.table().get::<SettingRow>().await?;
         let mut out = HashMap::with_capacity(rows.len());
         for row in rows {
-            let value: Value = serde_json::from_str(&row.value)
-                .map_err(|error| laravel::Error::msg(format!("setting `{}` has invalid JSON: {error}", row.key)))?;
+            validate_key(&row.key).map_err(|error| {
+                laravel::Error::msg(format!(
+                    "setting row `{}` in `{}` has an invalid key: {error}",
+                    row.key,
+                    self.table
+                ))
+            })?;
+            let value: Value = serde_json::from_str(&row.value).map_err(|_| {
+                laravel::Error::msg(format!(
+                    "setting `{}` in `{}` has invalid JSON",
+                    row.key,
+                    self.table
+                ))
+            })?;
             out.insert(row.key, value);
         }
         Ok(out)
@@ -92,16 +106,29 @@ impl SettingsStore for DatabaseStore {
         match row {
             None => Ok(None),
             Some(row) => {
-                let value: Value = serde_json::from_str(&row.value)
-                    .map_err(|error| laravel::Error::msg(format!("setting `{key}` has invalid JSON: {error}")))?;
+                validate_key(&row.key).map_err(|error| {
+                    laravel::Error::msg(format!(
+                        "setting row `{}` in `{}` has an invalid key: {error}",
+                        row.key,
+                        self.table
+                    ))
+                })?;
+                let value: Value = serde_json::from_str(&row.value).map_err(|_| {
+                    laravel::Error::msg(format!(
+                        "setting `{}` in `{}` has invalid JSON",
+                        row.key,
+                        self.table
+                    ))
+                })?;
                 Ok(Some(value))
             }
         }
     }
 
     async fn set(&self, key: &str, value: &Value) -> laravel::Result<()> {
-        let json = serde_json::to_string(value)
-            .map_err(|error| laravel::Error::msg(format!("setting `{key}` can't be stored as JSON: {error}")))?;
+        let json = serde_json::to_string(value).map_err(|_| {
+            laravel::Error::msg(format!("setting `{key}` can't be stored as JSON"))
+        })?;
         self.table()
             .update_or_insert(db::values! { key: key }, db::values! { value: json })
             .await?;
@@ -121,9 +148,29 @@ impl SettingsStore for DatabaseStore {
 /// The memory store: everything in a `HashMap`, gone on restart.
 ///
 /// Useful for tests, and for apps with no database (`SETTINGS_DRIVER=memory`).
-#[derive(Debug, Default)]
 pub struct MemoryStore {
     values: RwLock<HashMap<String, Value>>,
+}
+
+impl std::fmt::Debug for MemoryStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let count = self
+            .values
+            .read()
+            .map(|guard| guard.len())
+            .unwrap_or(0);
+        f.debug_struct("MemoryStore")
+            .field("values", &format!("<{count} settings redacted>"))
+            .finish()
+    }
+}
+
+impl Default for MemoryStore {
+    fn default() -> Self {
+        Self {
+            values: RwLock::new(HashMap::new()),
+        }
+    }
 }
 
 impl MemoryStore {
@@ -157,6 +204,23 @@ impl SettingsStore for MemoryStore {
             .unwrap_or_else(|e| e.into_inner())
             .remove(key)
             .is_some())
+    }
+}
+
+#[cfg(test)]
+mod store_security_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn debug_does_not_leak_setting_values() {
+        let store = MemoryStore::new();
+        store
+            .set("secret.api_key", &Value::String("hunter2".into()))
+            .await
+            .unwrap();
+        let debug = format!("{store:?}");
+        assert!(!debug.contains("hunter2"));
+        assert!(debug.contains("redacted"));
     }
 }
 

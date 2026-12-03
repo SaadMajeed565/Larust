@@ -40,7 +40,7 @@ let png = OgImage::new()
     .render_png()?;
 
 // SVG text — always available, needs no font
-let svg = OgImage::new().title("Hello").to_svg();
+let svg = OgImage::new().title("Hello").to_svg()?;
 
 // Write to disk (.svg writes SVG, anything else writes PNG)
 OgImage::new().title("Hello").save("storage/app/og-images/hello.png")?;

@@ -9,19 +9,37 @@ use crate::config::OgImageConfig;
 /// Hard cap on canvas size so a hostile config cannot OOM the process.
 const MAX_DIMENSION: u32 = 4_096;
 
+/// Caps when decoding an untrusted background image file.
+const MAX_BG_DIMENSION: u32 = 8_192;
+const MAX_BG_DECODE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Title/subtitle length cap — huge strings blow up SVG/PNG work and memory.
+const MAX_TEXT_LEN: usize = 4_096;
+
+/// Font files larger than this are not read (crafted TTF DoS).
+const MAX_FONT_BYTES: usize = 16 * 1024 * 1024;
+
 /// Errors the OG image renderer can return.
 #[derive(Debug, thiserror::Error)]
 pub enum OgImageError {
     #[error("invalid color {0:?}: expected #rrggbb or #rgb")]
     InvalidColor(String),
-    #[error("no usable font found (tried {0:?}); set OG_IMAGE_FONT_PATH to a .ttf file")]
-    FontNotFound(Vec<PathBuf>),
-    #[error("font file is not a valid TrueType/OpenType font: {0}")]
-    InvalidFont(String),
+    #[error("no usable font found; set OG_IMAGE_FONT_PATH to a .ttf file")]
+    FontNotFound,
+    #[error("font file is not a valid TrueType/OpenType font")]
+    InvalidFont,
     #[error("image error: {0}")]
     Image(#[from] image::ImageError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("invalid path: {0}")]
+    InvalidPath(String),
+    #[error("title or subtitle exceeds the {0} character limit")]
+    TextTooLong(usize),
+    #[error("background image could not be decoded")]
+    BackgroundImageUnreadable,
+    #[error("font file exceeds the {0} byte size limit")]
+    FontTooLarge(usize),
 }
 
 /// Renders Open Graph images: a 1200×630 (by default) image with a title
@@ -86,7 +104,10 @@ impl OgImage {
         og.subtitle_color =
             parse_hex_color(&config.subtitle_color).unwrap_or(Rgb([0xe0, 0xe0, 0xe0]));
         if !config.font_path.is_empty() {
-            og.font_path = Some(PathBuf::from(&config.font_path));
+            let path = PathBuf::from(&config.font_path);
+            if validate_user_path(&path).is_ok() {
+                og.font_path = Some(path);
+            }
         }
         og.title_size = config.title_size.max(8.0);
         og.subtitle_size = config.subtitle_size.max(8.0);
@@ -181,7 +202,8 @@ impl OgImage {
     }
 
     /// Render the image as SVG text. Always available — needs no font file.
-    pub fn to_svg(&self) -> String {
+    pub fn to_svg(&self) -> Result<String, OgImageError> {
+        validate_text(&self.title, self.subtitle.as_deref())?;
         let title_lines = wrap_text_chars(&self.title, self.width, self.title_size);
         let subtitle_lines = self
             .subtitle
@@ -230,7 +252,7 @@ impl OgImage {
             y += self.subtitle_size * 1.2;
         }
         out.push_str("</svg>\n");
-        out
+        Ok(out)
     }
 
     /// Render the image as PNG bytes (1200×630 by default).
@@ -238,6 +260,7 @@ impl OgImage {
     /// Needs a TrueType font: the configured path, or one of the usual
     /// system locations (DejaVu Sans on Linux).
     pub fn render_png(&self) -> Result<Vec<u8>, OgImageError> {
+        validate_text(&self.title, self.subtitle.as_deref())?;
         let font = self.load_font()?;
         let mut img = self.render_background()?;
 
@@ -297,7 +320,7 @@ impl OgImage {
     pub fn save(&self, path: impl AsRef<Path>) -> Result<PathBuf, OgImageError> {
         let path = path.as_ref().to_path_buf();
         if path.extension().is_some_and(|ext| ext == "svg") {
-            std::fs::write(&path, self.to_svg())?;
+            std::fs::write(&path, self.to_svg()?)?;
         } else {
             std::fs::write(&path, self.render_png()?)?;
         }
@@ -307,7 +330,8 @@ impl OgImage {
     fn render_background(&self) -> Result<RgbImage, OgImageError> {
         let mut img: RgbImage = ImageBuffer::from_pixel(self.width, self.height, self.background);
         if let Some(bg_path) = &self.background_image {
-            let bg = image::open(bg_path)?.to_rgb8();
+            validate_user_path(bg_path)?;
+            let bg = open_background_image(bg_path)?.to_rgb8();
             let (bw, bh) = bg.dimensions();
             let scale = (self.width as f32 / bw as f32).max(self.height as f32 / bh as f32);
             let nw = (bw as f32 * scale).ceil() as u32;
@@ -336,25 +360,76 @@ impl OgImage {
     }
 
     fn load_font(&self) -> Result<FontVec, OgImageError> {
-        let mut tried = Vec::new();
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(path) = &self.font_path {
+            validate_user_path(path)?;
             candidates.push(path.clone());
         }
         candidates.extend(default_font_candidates());
         for path in candidates {
-            match std::fs::read(&path) {
-                Ok(bytes) => match FontVec::try_from_vec(bytes) {
-                    Ok(font) => return Ok(font),
-                    Err(e) => {
-                        return Err(OgImageError::InvalidFont(e.to_string()));
-                    }
-                },
-                Err(_) => tried.push(path),
+            let bytes = match std::fs::read(&path) {
+                Ok(b) => b,
+                Err(_) => continue,
+            };
+            if bytes.len() > MAX_FONT_BYTES {
+                if self.font_path.as_ref() == Some(&path) {
+                    return Err(OgImageError::FontTooLarge(MAX_FONT_BYTES));
+                }
+                continue;
+            }
+            match FontVec::try_from_vec(bytes) {
+                Ok(font) => return Ok(font),
+                Err(_) if self.font_path.as_ref() == Some(&path) => {
+                    return Err(OgImageError::InvalidFont);
+                }
+                Err(_) => continue,
             }
         }
-        Err(OgImageError::FontNotFound(tried))
+        Err(OgImageError::FontNotFound)
     }
+}
+
+/// Reject paths that can escape intended directories (`..`) or embed NUL.
+pub fn validate_user_path(path: &Path) -> Result<(), OgImageError> {
+    let lossy = path.to_string_lossy();
+    if lossy.contains('\0') {
+        return Err(OgImageError::InvalidPath(
+            "path must not contain NUL".into(),
+        ));
+    }
+    for component in path.components() {
+        if component == std::path::Component::ParentDir {
+            return Err(OgImageError::InvalidPath(
+                "path must not contain ..".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_text(title: &str, subtitle: Option<&str>) -> Result<(), OgImageError> {
+    if title.chars().count() > MAX_TEXT_LEN {
+        return Err(OgImageError::TextTooLong(MAX_TEXT_LEN));
+    }
+    if let Some(s) = subtitle {
+        if s.chars().count() > MAX_TEXT_LEN {
+            return Err(OgImageError::TextTooLong(MAX_TEXT_LEN));
+        }
+    }
+    Ok(())
+}
+
+fn open_background_image(path: &Path) -> Result<image::DynamicImage, OgImageError> {
+    let reader = image::ImageReader::open(path).map_err(|_| OgImageError::BackgroundImageUnreadable)?;
+    let mut reader = reader;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_BG_DIMENSION);
+    limits.max_image_height = Some(MAX_BG_DIMENSION);
+    limits.max_alloc = Some(MAX_BG_DECODE_BYTES);
+    reader.limits(limits);
+    reader
+        .decode()
+        .map_err(|_| OgImageError::BackgroundImageUnreadable)
 }
 
 /// Font locations tried when no font path is configured.
@@ -561,7 +636,8 @@ mod tests {
         let svg = OgImage::new()
             .title("Hello <World> & Friends")
             .subtitle("A subtitle")
-            .to_svg();
+            .to_svg()
+            .unwrap();
         assert!(svg.contains("Hello &lt;World&gt; &amp; Friends"));
         assert!(svg.contains("A subtitle"));
         assert!(svg.contains("width=\"1200\""));
@@ -608,9 +684,82 @@ mod tests {
         // skipped and the system font is used; only assert the error when
         // no font exists anywhere.
         if default_font_candidates().iter().all(|p| !p.exists()) {
-            assert!(matches!(result, Err(OgImageError::FontNotFound(_))));
+            assert!(matches!(result, Err(OgImageError::FontNotFound)));
         } else {
             assert!(result.is_ok());
+        }
+    }
+
+    #[test]
+    fn svg_rejects_markup_injection_in_title() {
+        let payload = "</text><script>alert(1)</script><text>";
+        let svg = OgImage::new().title(payload).to_svg().unwrap();
+        assert!(!svg.contains("</text><script>"));
+        assert!(svg.contains("&lt;/text&gt;&lt;script&gt;"));
+        assert!(!svg.contains("foreignObject"));
+    }
+
+    #[test]
+    fn parent_dir_in_background_path_is_rejected() {
+        let err = OgImage::new()
+            .background_image("../../etc/passwd")
+            .render_png()
+            .unwrap_err();
+        assert!(matches!(err, OgImageError::InvalidPath(_)));
+    }
+
+    #[test]
+    fn parent_dir_in_font_path_is_rejected() {
+        let err = OgImage::new()
+            .font("../secrets/font.ttf")
+            .render_png()
+            .unwrap_err();
+        assert!(matches!(err, OgImageError::InvalidPath(_)));
+    }
+
+    #[test]
+    fn oversized_title_is_rejected() {
+        let title: String = "x".repeat(MAX_TEXT_LEN + 1);
+        let err = OgImage::new().title(title).to_svg().unwrap_err();
+        assert!(matches!(err, OgImageError::TextTooLong(_)));
+    }
+
+    #[test]
+    fn validate_user_path_rejects_dot_dot() {
+        assert!(validate_user_path(Path::new("foo/../../bar.png")).is_err());
+        assert!(validate_user_path(Path::new("/usr/share/fonts/DejaVuSans.ttf")).is_ok());
+    }
+
+    #[test]
+    fn oversized_font_file_is_rejected_when_explicit() {
+        let dir = std::env::temp_dir().join(format!("rupirate-og-font-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("huge.ttf");
+        let blob = vec![0u8; MAX_FONT_BYTES + 1];
+        std::fs::write(&path, &blob).unwrap();
+        let err = OgImage::new().font(&path).render_png().unwrap_err();
+        assert!(matches!(err, OgImageError::FontTooLarge(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn background_decode_uses_limits() {
+        let dir = std::env::temp_dir().join(format!("rupirate-og-bg-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("tiny.png");
+        let img = image::RgbImage::new(4, 4);
+        let mut buf = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut buf, image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(&path, buf.into_inner()).unwrap();
+        let png = OgImage::new()
+            .title("ok")
+            .background_image(&path)
+            .render_png();
+        let _ = std::fs::remove_dir_all(&dir);
+        if default_font_candidates().iter().any(|p| p.exists()) {
+            png.expect("background + font render");
         }
     }
 }

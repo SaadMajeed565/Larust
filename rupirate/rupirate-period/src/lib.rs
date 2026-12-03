@@ -55,9 +55,19 @@ impl Period {
         Ok(Self { start, end })
     }
 
-    /// Create a period without validation (for trusted inputs).
+    /// Create a period without validation (for trusted inputs only).
+    ///
+    /// When `end < start`, relational methods (`contains`, `overlaps`,
+    /// `intersect`, …) return conservative results (`false` / `None`) rather
+    /// than applying half-open interval logic to an invalid range. Prefer
+    /// [`Period::new`] for any data that is not already validated.
     pub fn new_unchecked(start: DateTime<Utc>, end: DateTime<Utc>) -> Self {
         Self { start, end }
+    }
+
+    /// `true` when `end >= start` (the invariant enforced by [`Period::new`]).
+    pub fn is_valid(&self) -> bool {
+        self.end >= self.start
     }
 
     /// Create a period starting at `start` lasting `duration`.
@@ -101,22 +111,31 @@ impl Period {
 
     /// Does the period contain the instant `at`?
     pub fn contains(&self, at: DateTime<Utc>) -> bool {
-        at >= self.start && at < self.end
+        self.is_valid() && at >= self.start && at < self.end
     }
 
     /// Does this period fully contain `other`?
     pub fn contains_period(&self, other: &Period) -> bool {
-        self.start <= other.start && self.end >= other.end
+        self.is_valid()
+            && other.is_valid()
+            && self.start <= other.start
+            && self.end >= other.end
     }
 
     /// Do the two periods share any instant? Back-to-back periods
     /// (one ending exactly when the other starts) do not overlap.
     pub fn overlaps(&self, other: &Period) -> bool {
+        if !self.is_valid() || !other.is_valid() {
+            return false;
+        }
         self.start < other.end && other.start < self.end
     }
 
     /// Do the two periods touch or overlap (no gap between them)?
     pub fn touches_or_overlaps(&self, other: &Period) -> bool {
+        if !self.is_valid() || !other.is_valid() {
+            return false;
+        }
         self.start <= other.end && other.start <= self.end
     }
 
@@ -126,10 +145,9 @@ impl Period {
         if !self.overlaps(other) {
             return None;
         }
-        Some(Period {
-            start: self.start.max(other.start),
-            end: self.end.min(other.end),
-        })
+        let start = self.start.max(other.start);
+        let end = self.end.min(other.end);
+        Period::new(start, end).ok()
     }
 
     /// The smallest period covering both, or `None` if there is a gap
@@ -138,29 +156,22 @@ impl Period {
         if !self.touches_or_overlaps(other) {
             return None;
         }
-        Some(Period {
-            start: self.start.min(other.start),
-            end: self.end.max(other.end),
-        })
+        let start = self.start.min(other.start);
+        let end = self.end.max(other.end);
+        Period::new(start, end).ok()
     }
 
     /// The gap between the two periods, or `None` if they overlap or
     /// touch. The gap runs from the end of the earlier period to the
     /// start of the later one.
     pub fn gap(&self, other: &Period) -> Option<Period> {
-        if self.touches_or_overlaps(other) {
+        if !self.is_valid() || !other.is_valid() || self.touches_or_overlaps(other) {
             return None;
         }
         if self.end <= other.start {
-            Some(Period {
-                start: self.end,
-                end: other.start,
-            })
+            Period::new(self.end, other.start).ok()
         } else {
-            Some(Period {
-                start: other.end,
-                end: self.start,
-            })
+            Period::new(other.end, self.start).ok()
         }
     }
 
@@ -271,5 +282,40 @@ mod tests {
     fn starting_at_rejects_negative_duration() {
         let err = Period::starting_at(dt(2026, 1, 10), Duration::days(-3)).unwrap_err();
         assert!(matches!(err, PeriodError::EndBeforeStart { .. }));
+    }
+
+    #[test]
+    fn invalid_unchecked_is_marked_and_conservative() {
+        let inverted = Period::new_unchecked(dt(2026, 3, 1), dt(2026, 2, 1));
+        assert!(!inverted.is_valid());
+        assert!(!inverted.contains(dt(2026, 2, 15)));
+        assert!(!jan().overlaps(&inverted));
+        assert!(!jan().contains_period(&inverted));
+        assert!(jan().intersect(&inverted).is_none());
+        assert!(inverted.intersect(&jan()).is_none());
+    }
+
+    #[test]
+    fn wide_invalid_unchecked_does_not_overlap_or_intersect_spoof() {
+        // Inverted span that would overlap valid jan under broken comparisons.
+        let spoof = Period::new_unchecked(dt(2026, 4, 1), dt(2026, 1, 1));
+        assert!(!spoof.is_valid());
+        assert!(!jan().overlaps(&spoof));
+        assert!(jan().intersect(&spoof).is_none());
+        assert!(spoof.union(&jan()).is_none());
+    }
+
+    #[test]
+    fn starting_at_rejects_duration_overflow() {
+        let err = Period::starting_at(dt(2026, 1, 1), Duration::max_value()).unwrap_err();
+        assert!(matches!(err, PeriodError::EndBeforeStart { .. }));
+    }
+
+    #[test]
+    fn empty_period_is_not_open_access() {
+        let empty = Period::new(dt(2026, 1, 15), dt(2026, 1, 15)).unwrap();
+        assert!(empty.is_empty());
+        assert!(!empty.contains(dt(2026, 1, 15)));
+        assert!(!empty.overlaps(&mid_jan()));
     }
 }

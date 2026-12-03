@@ -11,6 +11,7 @@
 //!     .title("How Counting Started")
 //!     .subtitle("A story in six minutes")
 //!     .render_png()?;
+//! let svg = OgImage::new().title("Hello").to_svg()?;
 //! ```
 
 pub mod commands;

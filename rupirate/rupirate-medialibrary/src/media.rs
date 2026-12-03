@@ -86,8 +86,18 @@ pub fn default_conversions() -> Vec<Conversion> {
 }
 
 /// Whether a MIME type is an image we can generate conversions for.
+///
+/// Deliberately excludes `image/svg+xml`: SVG is not rasterized by the
+/// `image` crate, and serving uploaded SVG under an image MIME is an XSS
+/// footgun when the app copies `mime_type` into `Content-Type`.
 pub fn is_image_mime(mime_type: Option<&str>) -> bool {
-    mime_type.is_some_and(|m| m.starts_with("image/"))
+    mime_type.is_some_and(|m| {
+        let lower = m.to_ascii_lowercase();
+        if !lower.starts_with("image/") {
+            return false;
+        }
+        !matches!(lower.as_str(), "image/svg+xml" | "image/svg")
+    })
 }
 
 /// Hard caps for decoding untrusted uploads: a crafted "image" that
@@ -95,26 +105,47 @@ pub fn is_image_mime(mime_type: Option<&str>) -> bool {
 const MAX_IMAGE_DIMENSION: u32 = 8_192;
 const MAX_IMAGE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Resize `bytes` (any format the `image` crate reads) to fit inside the
-/// conversion's box, returning PNG bytes. Returns an error when the bytes
-/// are not a readable image, or when decoding would exceed the size limits.
-pub fn generate_conversion(bytes: &[u8], conversion: &Conversion) -> Result<Vec<u8>, String> {
+fn decode_limited_image(bytes: &[u8]) -> Result<image::DynamicImage, String> {
     let reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| "unreadable image".to_string())?;
     let mut reader = reader;
+    if let Some(format) = reader.format() {
+        match format {
+            ImageFormat::Png
+            | ImageFormat::Jpeg
+            | ImageFormat::WebP
+            | ImageFormat::Gif
+            | ImageFormat::Bmp
+            | ImageFormat::Tiff => {}
+            _ => return Err("unsupported image format".to_string()),
+        }
+    }
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
     limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
     limits.max_alloc = Some(MAX_IMAGE_ALLOC_BYTES);
     reader.limits(limits);
-    let img = reader.decode().map_err(|e| e.to_string())?;
+    reader.decode().map_err(|_| "failed to decode image".to_string())
+}
+
+/// Resize `bytes` (any format the `image` crate reads) to fit inside the
+/// conversion's box, returning PNG bytes. Returns an error when the bytes
+/// are not a readable image, or when decoding would exceed the size limits.
+pub fn generate_conversion(bytes: &[u8], conversion: &Conversion) -> Result<Vec<u8>, String> {
+    let img = decode_limited_image(bytes)?;
     let resized = img.thumbnail(conversion.width, conversion.height);
     let mut out = Cursor::new(Vec::new());
     resized
         .write_to(&mut out, ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| "failed to encode conversion".to_string())?;
     Ok(out.into_inner())
+}
+
+/// Decode-check (with the same limits as conversions) whether bytes are a
+/// supported raster image. Used to avoid trusting caller-supplied MIME alone.
+pub fn bytes_are_convertible_image(bytes: &[u8]) -> bool {
+    decode_limited_image(bytes).is_ok()
 }
 
 #[cfg(test)]
@@ -143,7 +174,19 @@ mod tests {
         assert!(is_image_mime(Some("image/png")));
         assert!(is_image_mime(Some("image/jpeg")));
         assert!(!is_image_mime(Some("application/pdf")));
+        assert!(!is_image_mime(Some("image/svg+xml")));
         assert!(!is_image_mime(None));
+    }
+
+    #[test]
+    fn conversion_rejects_dimensions_above_limit() {
+        let bytes = png_bytes(MAX_IMAGE_DIMENSION + 1, 1);
+        assert!(generate_conversion(&bytes, &Conversion::new("thumb", 100, 100)).is_err());
+    }
+
+    #[test]
+    fn mime_spoof_does_not_count_as_convertible() {
+        assert!(!bytes_are_convertible_image(b"not an image"));
     }
 
     #[test]

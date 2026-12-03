@@ -487,6 +487,138 @@ async fn cache_reset_clears_stale_permissions(app: Application) {
 }
 
 #[laravel::test(app = create)]
+async fn attack_whitespace_padded_names_match_canonical_role(app: Application) {
+    let permissions = app.resolve::<Permissions>().await;
+    permissions.create_role("admin", None).await.unwrap();
+    permissions
+        .give_role("user", 1, "  admin  ", None)
+        .await
+        .unwrap();
+    assert!(permissions
+        .has_role("user", 1, " admin", None)
+        .await
+        .unwrap());
+    permissions
+        .revoke_role("user", 1, " admin ", None)
+        .await
+        .unwrap();
+    assert!(!permissions
+        .has_role("user", 1, "admin", None)
+        .await
+        .unwrap());
+}
+
+#[laravel::test(app = create)]
+async fn attack_sync_with_unknown_role_does_not_strip_existing(app: Application) {
+    let permissions = app.resolve::<Permissions>().await;
+    permissions.create_role("editor", None).await.unwrap();
+    permissions
+        .give_role("user", 1, "editor", None)
+        .await
+        .unwrap();
+    let err = permissions
+        .sync_roles("user", 1, &["does-not-exist"], None)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("does not exist"),
+        "got {err}"
+    );
+    assert!(permissions
+        .has_role("user", 1, "editor", None)
+        .await
+        .unwrap());
+}
+
+#[laravel::test(app = create)]
+async fn attack_duplicate_give_role_is_idempotent(app: Application) {
+    let permissions = app.resolve::<Permissions>().await;
+    permissions.create_role("editor", None).await.unwrap();
+    permissions
+        .give_role("user", 1, "editor", None)
+        .await
+        .unwrap();
+    permissions
+        .give_role("user", 1, "editor", None)
+        .await
+        .unwrap();
+    let roles = permissions.roles_of("user", 1, None).await.unwrap();
+    assert_eq!(roles.len(), 1);
+}
+
+#[laravel::test(app = create)]
+async fn attack_same_model_id_different_types_stay_isolated(app: Application) {
+    let permissions = app.resolve::<Permissions>().await;
+    permissions
+        .create_permission("nuke", None)
+        .await
+        .unwrap();
+    permissions
+        .give_permission("user", 99, "nuke", None)
+        .await
+        .unwrap();
+    assert!(permissions
+        .can("user", 99, "nuke", None)
+        .await
+        .unwrap());
+    assert!(!permissions
+        .can("team", 99, "nuke", None)
+        .await
+        .unwrap());
+}
+
+#[laravel::test(app = create)]
+async fn attack_revoke_clears_in_process_cache_without_reset_command(app: Application) {
+    let permissions = app.resolve::<Permissions>().await;
+    permissions
+        .create_permission("secret", None)
+        .await
+        .unwrap();
+    permissions
+        .give_permission("user", 1, "secret", None)
+        .await
+        .unwrap();
+    let _ = permissions.permissions_of("user", 1, None).await.unwrap();
+    permissions
+        .revoke_permission("user", 1, "secret", None)
+        .await
+        .unwrap();
+    assert!(!permissions
+        .can("user", 1, "secret", None)
+        .await
+        .unwrap());
+}
+
+#[laravel::test(app = create)]
+async fn attack_default_guard_cannot_see_other_guard_admin(app: Application) {
+    let permissions = app.resolve::<Permissions>().await;
+    permissions
+        .create_role("admin", Some("api"))
+        .await
+        .unwrap();
+    permissions
+        .create_permission("billing", Some("api"))
+        .await
+        .unwrap();
+    permissions
+        .assign_permission_to_role("admin", "billing", Some("api"))
+        .await
+        .unwrap();
+    permissions
+        .give_role("user", 1, "admin", Some("api"))
+        .await
+        .unwrap();
+    assert!(!permissions
+        .can("user", 1, "billing", None)
+        .await
+        .unwrap());
+    assert!(permissions
+        .can("user", 1, "billing", Some("api"))
+        .await
+        .unwrap());
+}
+
+#[laravel::test(app = create)]
 async fn has_any_permission_is_false_without_matching_permissions(app: Application) {
     let permissions = app.resolve::<Permissions>().await;
     permissions

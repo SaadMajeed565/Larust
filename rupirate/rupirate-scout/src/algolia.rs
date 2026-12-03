@@ -17,7 +17,9 @@ use std::pin::Pin;
 use laravel::http::client::{self, PendingRequest};
 use serde_json::{json, Map, Value as Json};
 
-use crate::engine::{Document, Engine, Filter, Hit, Operator, Results, Sort};
+use crate::engine::{
+    clamp_search_limit, is_safe_field_name, Document, Engine, Filter, Hit, Operator, Results, Sort,
+};
 use crate::http::{found, segment, successful};
 
 /// An Algolia engine: the application ID and an API key.
@@ -51,11 +53,6 @@ impl AlgoliaEngine {
     /// The application ID.
     pub fn app_id(&self) -> &str {
         &self.app_id
-    }
-
-    /// The API key.
-    pub fn api_key(&self) -> &str {
-        &self.api_key
     }
 
     pub(crate) fn request(&self, request: PendingRequest) -> PendingRequest {
@@ -98,12 +95,20 @@ impl AlgoliaEngine {
     fn search_index(index: &str, sort: &[Sort]) -> laravel::Result<String> {
         match sort {
             [] => Ok(index.to_owned()),
-            [order] => Ok(format!(
-                "{}_{}_{}",
-                index,
-                order.field,
-                if order.descending { "desc" } else { "asc" }
-            )),
+            [order] => {
+                if !is_safe_field_name(&order.field) {
+                    return Err(laravel::Error::msg(format!(
+                        "unsafe Algolia sort field `{}`",
+                        order.field
+                    )));
+                }
+                Ok(format!(
+                    "{}_{}_{}",
+                    index,
+                    order.field,
+                    if order.descending { "desc" } else { "asc" }
+                ))
+            }
             _ => Err(laravel::Error::msg(
                 "Algolia sorts through one replica index per order, so a search sorts by one field; \
                  create a replica for the order you need, or sort the hits yourself",
@@ -151,6 +156,7 @@ impl Engine for AlgoliaEngine {
         limit: u64,
     ) -> Pin<Box<dyn Future<Output = laravel::Result<Results>> + Send + 'a>> {
         Box::pin(async move {
+            let limit = clamp_search_limit(limit);
             let index = Self::search_index(index, sort)?;
             let mut body = Map::new();
             body.insert("query".into(), json!(terms));
@@ -285,6 +291,11 @@ mod tests {
         assert!(AlgoliaEngine::search_index(
             "posts",
             &[Sort::new("rank", true), Sort::new("title", false)]
+        )
+        .is_err());
+        assert!(AlgoliaEngine::search_index(
+            "posts",
+            &[Sort::new("title OR 1=1", false)]
         )
         .is_err());
     }

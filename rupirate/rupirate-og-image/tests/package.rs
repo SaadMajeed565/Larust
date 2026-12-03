@@ -34,7 +34,7 @@ async fn svg_rendering_needs_no_font(app: Application) {
         .clone()
         .title("How Counting Started")
         .subtitle("A story in six minutes");
-    let svg = og.to_svg();
+    let svg = og.to_svg().unwrap();
     assert!(svg.contains("How Counting Started"));
     assert!(svg.contains("A story in six minutes"));
     assert!(svg.contains("1200"));

@@ -12,7 +12,9 @@ use std::pin::Pin;
 
 use serde_json::Value as Json;
 
-use crate::engine::{passes, tokenize, Document, Engine, Filter, Hit, Results, Sort};
+use crate::engine::{
+    clamp_search_limit, passes, tokenize, Document, Engine, Filter, Hit, Results, Sort,
+};
 
 /// An in-memory engine: each index is a map of keys to documents.
 #[derive(Default)]
@@ -95,6 +97,7 @@ impl Engine for CollectionEngine {
         limit: u64,
     ) -> Pin<Box<dyn Future<Output = laravel::Result<Results>> + Send + 'a>> {
         Box::pin(async move {
+            let limit = clamp_search_limit(limit);
             let stored = self
                 .indexes
                 .read()

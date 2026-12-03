@@ -11,7 +11,8 @@ pub struct SettingsConfig {
     pub table: String,
 
     /// Cache all settings in memory after the first read, so hot settings
-    /// cost no query. Writes update the cache, so it never goes stale.
+    /// cost no query. Writes on this process update the cache; other processes
+    /// still need [`Settings::clear_cache`] (or disable caching) to see them.
     #[env("SETTINGS_CACHE", default = true)]
     pub cache: bool,
 

@@ -358,6 +358,16 @@ fn engine_debug_redacts_api_keys() {
 }
 
 #[test]
+fn typesense_engine_debug_redacts_api_key() {
+    let engine = TypesenseEngine::new("typesense.test", 8108, "http", "CANARY_TYPESENSE_KEY");
+    let debug = format!("{engine:?}");
+    assert!(
+        !debug.contains("CANARY_TYPESENSE_KEY"),
+        "TypesenseEngine Debug leaked the API key: {debug}"
+    );
+}
+
+#[test]
 fn algolia_settings_debug_redacts_api_key() {
     // QA Phase 4: AlgoliaSettings also derives Debug over a public api_key.
     use rupirate_scout::AlgoliaSettings;

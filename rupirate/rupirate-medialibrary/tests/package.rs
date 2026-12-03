@@ -10,18 +10,29 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Minimal test application: testing env, in-memory SQLite, a fresh
 /// media disk root per test, and the media library provider.
-fn create() -> Application {
+fn create_app(max_file_bytes: Option<&str>) -> Application {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
     let root = std::env::temp_dir().join(format!("rupirate-media-test-{n}"));
-    Application::configure()
+    let mut app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("DATABASE_URL", "sqlite::memory:")
-        .with_env("MEDIA_DISK_ROOT", root.to_string_lossy())
-        .refresh_database()
+        .with_env("MEDIA_DISK_ROOT", root.to_string_lossy());
+    if let Some(limit) = max_file_bytes {
+        app = app.with_env("MEDIA_MAX_FILE_BYTES", limit);
+    }
+    app.refresh_database()
         .with_providers(|providers| {
             providers.add(MediaLibraryServiceProvider);
         })
         .create()
+}
+
+fn create() -> Application {
+    create_app(None)
+}
+
+fn create_small_max() -> Application {
+    create_app(Some("64"))
 }
 
 fn png_bytes(width: u32, height: u32) -> Vec<u8> {
@@ -182,6 +193,76 @@ async fn regenerate_command_rebuilds_conversions(app: Application) {
 
     app.command("media:regenerate").await.assert_successful();
     assert!(library.read(&media, Some("thumb")).is_ok());
+}
+
+#[laravel::test(app = create_small_max)]
+async fn oversized_uploads_are_rejected(app: Application) {
+    let library = app.resolve::<MediaLibrary>().await;
+    let body = vec![0u8; 65];
+    let err = library
+        .add_media(
+            "post",
+            10,
+            "docs",
+            "big",
+            "big.bin",
+            &body,
+            Some("application/octet-stream"),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("byte limit"),
+        "expected size limit error, got {:?}",
+        err
+    );
+    assert!(library.media_for("post", 10, "docs").await.unwrap().is_empty());
+}
+
+#[laravel::test(app = create)]
+async fn mime_spoof_does_not_generate_conversions(app: Application) {
+    let library = app.resolve::<MediaLibrary>().await;
+    let media = library
+        .add_media(
+            "post",
+            11,
+            "images",
+            "fake",
+            "fake.png",
+            b"<?php echo 1;",
+            Some("image/png"),
+        )
+        .await
+        .unwrap();
+    assert!(media.conversions.as_deref().unwrap_or_default().is_empty());
+}
+
+#[cfg(unix)]
+#[laravel::test(app = create)]
+async fn symlink_escape_is_blocked_on_read(app: Application) {
+    use std::os::unix::fs::symlink;
+    let library = app.resolve::<MediaLibrary>().await;
+    let media = library
+        .add_media(
+            "post",
+            12,
+            "images",
+            "photo",
+            "photo.png",
+            &png_bytes(4, 4),
+            Some("image/png"),
+        )
+        .await
+        .unwrap();
+    let target = library.root().join("outside-secret");
+    std::fs::write(&target, b"secret").unwrap();
+    let link = library
+        .root()
+        .join(media.id.to_string())
+        .join("photo.png");
+    std::fs::remove_file(&link).unwrap();
+    symlink(&target, &link).unwrap();
+    assert!(library.read(&media, None).is_err());
 }
 
 #[laravel::test(app = create)]

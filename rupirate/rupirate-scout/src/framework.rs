@@ -36,8 +36,8 @@ use serde_json::{json, Map, Value as Json};
 
 use crate::algolia::AlgoliaEngine;
 use crate::engine::{
-    Document as ScoutDocument, Engine as ScoutEngine, Filter as ScoutFilter,
-    Operator as ScoutOperator, Sort as ScoutSort,
+    clamp_search_limit, Document as ScoutDocument, Engine as ScoutEngine,
+    Filter as ScoutFilter, Operator as ScoutOperator, Sort as ScoutSort,
 };
 use crate::http::segment;
 use laravel::search::{Document, Engine, Hits, Index, Operator, Ranking, Search};
@@ -119,7 +119,7 @@ impl Engine for AlgoliaFrameworkEngine {
             })
             .collect();
 
-        let limit = search.limit.unwrap_or(1000);
+        let limit = clamp_search_limit(search.limit.unwrap_or(1000));
         let results = self
             .engine
             .search(

@@ -12,7 +12,7 @@ use laravel::http::client::{self, PendingRequest};
 use serde_json::{json, Map, Value as Json};
 
 use crate::engine::{
-    is_safe_field_name, Document, Engine, Filter, Hit, Operator, Results, Sort,
+    clamp_search_limit, is_safe_field_name, Document, Engine, Filter, Hit, Operator, Results, Sort,
 };
 use crate::http::{found, segment, successful};
 
@@ -109,6 +109,7 @@ impl Engine for MeilisearchEngine {
         limit: u64,
     ) -> Pin<Box<dyn Future<Output = laravel::Result<Results>> + Send + 'a>> {
         Box::pin(async move {
+            let limit = clamp_search_limit(limit);
             let mut body = Map::new();
             body.insert("q".into(), json!(terms));
             if !filters.is_empty() {

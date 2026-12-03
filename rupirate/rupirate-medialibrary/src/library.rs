@@ -7,9 +7,65 @@ use laravel::db;
 
 use crate::config::MediaLibraryConfig;
 use crate::media::{
-    default_conversions, generate_conversion, is_image_mime, sanitize_file_name, Conversion,
-    Media,
+    bytes_are_convertible_image, default_conversions, generate_conversion, is_image_mime,
+    sanitize_file_name, Conversion, Media,
 };
+
+use std::io::{Error, ErrorKind};
+
+fn disk_root(root: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(root)?;
+    root.canonicalize()
+}
+
+/// Ensure `dir` exists as a real directory under `root`, not a symlink escape.
+fn ensure_media_subdirectory(root: &Path, dir: &Path) -> std::io::Result<()> {
+    if dir
+        .symlink_metadata()
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "media path is a symlink",
+        ));
+    }
+    std::fs::create_dir_all(dir)?;
+    let root_canon = disk_root(root)?;
+    let dir_canon = dir.canonicalize()?;
+    if !dir_canon.starts_with(&root_canon) {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "media path escapes disk root",
+        ));
+    }
+    Ok(())
+}
+
+fn read_under_root(root: &Path, path: &Path) -> std::io::Result<Vec<u8>> {
+    if path
+        .symlink_metadata()
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "refusing to read symlink",
+        ));
+    }
+    let parent = path.parent().ok_or_else(|| {
+        Error::new(ErrorKind::InvalidInput, "invalid media file path")
+    })?;
+    let root_canon = disk_root(root)?;
+    let parent_canon = parent.canonicalize()?;
+    if !parent_canon.starts_with(&root_canon) {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "media path escapes disk root",
+        ));
+    }
+    std::fs::read(path)
+}
 
 /// Attach files to any model and generate image conversions for them.
 ///
@@ -96,8 +152,8 @@ impl MediaLibrary {
         let id = id.ok_or_else(|| laravel::Error::msg("media insert returned no id"))?;
 
         let dir = self.media_dir(id);
-        if let Err(error) = (|| -> std::io::Result<()> {
-            std::fs::create_dir_all(&dir)?;
+        if let Err(_) = (|| -> std::io::Result<()> {
+            ensure_media_subdirectory(&self.root, &dir)?;
             std::fs::write(dir.join(file_name), bytes)?;
             Ok(())
         })() {
@@ -105,12 +161,12 @@ impl MediaLibrary {
             // orphan media record pointing at a missing file.
             let _ = db::query!("DELETE FROM media WHERE id = {id}").delete().await;
             let _ = std::fs::remove_dir_all(self.media_dir(id));
-            return Err(error.into());
+            return Err(laravel::Error::msg("failed to store media file on disk"));
         }
 
         let mut made: Vec<String> = Vec::new();
-        if is_image_mime(mime_type) {
-            std::fs::create_dir_all(self.conversions_dir(id))?;
+        if is_image_mime(mime_type) && bytes_are_convertible_image(bytes) {
+            ensure_media_subdirectory(&self.root, &self.conversions_dir(id))?;
             for conversion in &self.conversions {
                 if let Ok(out) = generate_conversion(bytes, conversion) {
                     let path = self
@@ -199,7 +255,7 @@ impl MediaLibrary {
                 .join(format!("{}-{}", sanitize_file_name(name), file_name)),
             None => self.media_dir(media.id).join(&file_name),
         };
-        std::fs::read(path)
+        read_under_root(&self.root, &path)
     }
 
     /// Delete every media row and file. Returns the number of rows removed.
@@ -229,8 +285,10 @@ impl MediaLibrary {
             let Ok(bytes) = self.read(&media, None) else {
                 continue;
             };
-            std::fs::create_dir_all(self.conversions_dir(media.id))
-                ?;
+            if !bytes_are_convertible_image(&bytes) {
+                continue;
+            }
+            ensure_media_subdirectory(&self.root, &self.conversions_dir(media.id))?;
             let mut names: Vec<String> = Vec::new();
             for conversion in &self.conversions {
                 if let Ok(out) = generate_conversion(&bytes, conversion) {

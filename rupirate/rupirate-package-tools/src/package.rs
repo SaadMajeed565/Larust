@@ -6,8 +6,68 @@ use std::path::{Path, PathBuf};
 pub enum PackageToolsError {
     #[error("invalid package name {0:?}: use lowercase letters, digits and hyphens, starting with a letter")]
     InvalidName(String),
+    #[error("invalid scaffold destination: {0}")]
+    InvalidDestination(String),
+    #[error("invalid package metadata: {0}")]
+    InvalidMetadata(String),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+fn path_contains_nul(path: &Path) -> bool {
+    path.as_os_str().as_encoded_bytes().contains(&0)
+}
+
+fn validate_metadata_field(value: &str, field: &str) -> Result<(), PackageToolsError> {
+    if value.contains('\0') {
+        return Err(PackageToolsError::InvalidMetadata(format!(
+            "{field} must not contain NUL bytes"
+        )));
+    }
+    Ok(())
+}
+
+/// Escape a string for a TOML basic (`"..."`) value.
+fn escape_toml_basic_string(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            c if c.is_control() => {}
+            c => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
+/// One-line summary safe to embed after `//!` in generated Rust sources.
+fn sanitize_rust_doc_summary(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !c.is_control())
+        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn validate_scaffold_rel_path(rel: &str) -> Result<(), PackageToolsError> {
+    if rel.is_empty() || rel.contains('\0') || rel.starts_with('/') {
+        return Err(PackageToolsError::InvalidDestination(format!(
+            "invalid relative path {rel:?}"
+        )));
+    }
+    if rel.split('/').any(|part| part.is_empty() || part == "..") {
+        return Err(PackageToolsError::InvalidDestination(format!(
+            "invalid relative path {rel:?}"
+        )));
+    }
+    Ok(())
 }
 
 /// A Laravel Rust package, described fluently and scaffolded into a
@@ -175,10 +235,29 @@ impl Package {
     /// files written, relative to `dir`.
     pub fn scaffold(&self, dir: impl AsRef<Path>) -> Result<Vec<PathBuf>, PackageToolsError> {
         self.validate()?;
+        validate_metadata_field(&self.description, "description")?;
+        validate_metadata_field(&self.author, "author")?;
+        validate_metadata_field(&self.license, "license")?;
+
         let dir = dir.as_ref();
+        if path_contains_nul(dir) {
+            return Err(PackageToolsError::InvalidDestination(
+                "destination path must not contain NUL bytes".into(),
+            ));
+        }
+        fs::create_dir_all(dir)?;
+        let base = dir.canonicalize().map_err(PackageToolsError::Io)?;
+
         let mut written = Vec::new();
         let mut write = |rel: &str, contents: &str| -> Result<(), PackageToolsError> {
-            let path = dir.join(rel);
+            validate_scaffold_rel_path(rel)?;
+            let path = base.join(rel);
+            if !path.starts_with(&base) {
+                return Err(PackageToolsError::InvalidDestination(format!(
+                    "path {} escapes scaffold root",
+                    path.display()
+                )));
+            }
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -249,7 +328,10 @@ impl Package {
         let author = if self.author.is_empty() {
             String::new()
         } else {
-            format!("\nauthors = [\"{}\"]", self.author.replace('"', "\\\""))
+            format!(
+                "\nauthors = [\"{}\"]",
+                escape_toml_basic_string(&self.author)
+            )
         };
         let description = if self.description.is_empty() {
             format!("A Laravel Rust package: {}.", self.name)
@@ -259,7 +341,7 @@ impl Package {
         format!(
             "[package]\nname = \"{name}\"\nversion.workspace = true\nedition.workspace = true\nlicense.workspace = true\ndescription = \"{description}\"{author}\n\n[lib]\nname = \"{lib}\"\npath = \"src/lib.rs\"\n\n[dependencies]\n{laravel_dep}\n\n[dev-dependencies]\n{laravel_dep}\n",
             name = self.name,
-            description = description.replace('"', "\\\""),
+            description = escape_toml_basic_string(&description),
             author = author,
             lib = self.lib_name(),
             laravel_dep = laravel_dep,
@@ -295,7 +377,7 @@ impl Package {
             desc = if self.description.is_empty() {
                 "a Laravel Rust package".to_string()
             } else {
-                self.description.clone()
+                sanitize_rust_doc_summary(&self.description)
             },
             modules = modules,
             exports = exports,
@@ -482,6 +564,72 @@ mod tests {
         assert!(!cargo.contains("minijinja"));
         let provider = std::fs::read_to_string(dir.join("src/provider.rs")).unwrap();
         assert!(provider.contains("pub struct ExampleServiceProvider"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn scaffold_rejects_path_traversal_package_names() {
+        assert!(Package::new("../evil").validate().is_err());
+        assert!(Package::new("..").validate().is_err());
+        assert!(Package::new("rupirate-../evil").validate().is_err());
+    }
+
+    #[test]
+    fn scaffold_rejects_nul_bytes_in_destination() {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!(
+            "rupirate-package-tools-test-{}-nul",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let package = Package::new("rupirate-safe");
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let bad = std::path::Path::new(&dir).join(std::ffi::OsStr::from_bytes(b"ok\0bad"));
+            assert!(matches!(
+                package.scaffold(&bad),
+                Err(PackageToolsError::InvalidDestination(_))
+            ));
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn scaffold_metadata_cannot_inject_rust_attributes() {
+        let dir = std::env::temp_dir().join(format!(
+            "rupirate-package-tools-test-{}-inject",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        Package::new("rupirate-inject")
+            .description("one line\n#![allow(unsafe_code)]")
+            .scaffold(&dir)
+            .unwrap();
+        let lib = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+        assert!(
+            !lib.lines().any(|line| line.trim_start().starts_with("#!")),
+            "generated lib.rs must not contain inner attributes"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn scaffold_toml_metadata_is_escaped() {
+        let dir = std::env::temp_dir().join(format!(
+            "rupirate-package-tools-test-{}-toml",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        Package::new("rupirate-toml")
+            .description("Say \"hi\"\nnew line")
+            .author("Author \"Name\"\\trail")
+            .scaffold(&dir)
+            .unwrap();
+        let cargo = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(cargo.contains("description = \"Say \\\"hi\\\"\\nnew line\""));
+        assert!(cargo.contains("authors = [\"Author \\\"Name\\\"\\\\trail\"]"));
+        assert_eq!(cargo.matches('\n').count(), cargo.lines().count());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
