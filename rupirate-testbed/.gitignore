@@ -15,3 +15,25 @@
 # Local environment
 .env
 /.cargo/config.local.toml
+
+# Local temp / exercise output
+.tmpdir/
+exercise-results.log
+ray-captured.jsonl
+
+# Local SQLite databases
+database/*.sqlite
+database/*.sqlite-*
+
+# App storage (generated fixtures, uploads)
+/storage/
+
+# Local service runtime (binaries, data, logs, certs, pids)
+/services/.pids/
+/services/meili-data/
+/services/meilisearch
+/services/*.log
+/services/ray-captured.jsonl
+/services/localhost-cert.der
+/services/localhost-cert.pem
+/services/localhost-key.pem
