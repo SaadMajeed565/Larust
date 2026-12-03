@@ -9,10 +9,13 @@ use crate::permissions::Permissions;
 ///
 /// Install it in an application with:
 ///
-/// ```ignore
+/// ```rust,no_run
+/// use laravel::Application;
+/// use rupirate_permission::PermissionServiceProvider;
+///
 /// Application::configure().with_providers(|providers| {
-///     providers.add(rupirate_permission::PermissionServiceProvider);
-/// })
+///     providers.add(PermissionServiceProvider);
+/// });
 /// ```
 pub struct PermissionServiceProvider;
 
