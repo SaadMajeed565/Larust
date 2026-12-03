@@ -275,5 +275,7 @@ mod tests {
         assert_eq!(sanitize_file_name(".."), "file");
         assert_eq!(sanitize_file_name("/"), "file");
         assert_eq!(sanitize_file_name("...png"), "...png");
+        assert_eq!(sanitize_file_name("photo\0.exe.png"), "photo.exe.png");
+        assert_eq!(sanitize_file_name("\0\0"), "file");
     }
 }

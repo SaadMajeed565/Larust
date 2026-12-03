@@ -6,6 +6,9 @@ use image::{ImageBuffer, Rgb, RgbImage};
 
 use crate::config::OgImageConfig;
 
+/// Hard cap on canvas size so a hostile config cannot OOM the process.
+const MAX_DIMENSION: u32 = 4_096;
+
 /// Errors the OG image renderer can return.
 #[derive(Debug, thiserror::Error)]
 pub enum OgImageError {
@@ -76,8 +79,8 @@ impl OgImage {
     /// to the defaults instead of failing startup).
     pub fn from_config(config: &OgImageConfig) -> Self {
         let mut og = Self::new();
-        og.width = config.width.max(1);
-        og.height = config.height.max(1);
+        og.width = config.width.clamp(1, MAX_DIMENSION);
+        og.height = config.height.clamp(1, MAX_DIMENSION);
         og.background = parse_hex_color(&config.background).unwrap_or(Rgb([0x1a, 0x1a, 0x2e]));
         og.title_color = parse_hex_color(&config.title_color).unwrap_or(Rgb([0xff, 0xff, 0xff]));
         og.subtitle_color =
@@ -102,15 +105,15 @@ impl OgImage {
         self
     }
 
-    /// Image width in pixels.
+    /// Image width in pixels (clamped to 1..=4096).
     pub fn width(mut self, width: u32) -> Self {
-        self.width = width.max(1);
+        self.width = width.clamp(1, MAX_DIMENSION);
         self
     }
 
-    /// Image height in pixels.
+    /// Image height in pixels (clamped to 1..=4096).
     pub fn height(mut self, height: u32) -> Self {
-        self.height = height.max(1);
+        self.height = height.clamp(1, MAX_DIMENSION);
         self
     }
 
@@ -526,6 +529,13 @@ fn draw_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dimensions_are_clamped() {
+        let og = OgImage::new().width(0).height(100_000);
+        assert_eq!(og.get_width(), 1);
+        assert_eq!(og.get_height(), MAX_DIMENSION);
+    }
 
     #[test]
     fn parses_hex_colors() {

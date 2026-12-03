@@ -206,6 +206,12 @@ pub fn expression(filters: &[Filter]) -> laravel::Result<String> {
 }
 
 fn comparison(filter: &Filter) -> laravel::Result<String> {
+    if !crate::engine::is_safe_field_name(&filter.field) {
+        return Err(laravel::Error::msg(format!(
+            "unsafe Algolia filter field `{}`",
+            filter.field
+        )));
+    }
     let value = |value: &Json| -> laravel::Result<String> {
         match value {
             Json::String(text) => Ok(format!(

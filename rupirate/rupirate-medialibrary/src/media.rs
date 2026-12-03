@@ -67,10 +67,13 @@ pub fn sanitize_file_name(file_name: &str) -> String {
         .next()
         .unwrap_or("")
         .trim();
-    if base.is_empty() || base == "." || base == ".." {
+    // Strip NULs / other controls: a `\0` in the name truncates on many
+    // OS path APIs and can hide a different extension after the NUL.
+    let cleaned: String = base.chars().filter(|c| !c.is_control()).collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
         "file".to_string()
     } else {
-        base.to_string()
+        cleaned
     }
 }
 

@@ -6,6 +6,7 @@
 //! you stored, or ask for a default instead.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 use serde::de::DeserializeOwned;
@@ -42,10 +43,18 @@ pub enum SettingsError {
 /// );
 /// # });
 /// ```
+///
+/// **Cache scope:** the in-memory cache is process-local. A `set` /
+/// `forget` on one instance does not invalidate another process's cache
+/// — call [`clear_cache`](Self::clear_cache) (or disable caching) when
+/// settings are shared across workers.
 pub struct Settings {
     store: Store,
     cache_enabled: bool,
     cache: RwLock<Option<HashMap<String, Value>>>,
+    /// Bumped on every write so a concurrent `all()` cannot insert a
+    /// snapshot that was loaded before the write.
+    cache_generation: AtomicU64,
 }
 
 /// The storage behind a [`Settings`] service.
@@ -96,6 +105,7 @@ impl Settings {
             store,
             cache_enabled: config.cache,
             cache: RwLock::new(None),
+            cache_generation: AtomicU64::new(0),
         }
     }
 
@@ -106,6 +116,7 @@ impl Settings {
             store: Store::Database(DatabaseStore::new(table)),
             cache_enabled: true,
             cache: RwLock::new(None),
+            cache_generation: AtomicU64::new(0),
         }
     }
 
@@ -115,6 +126,7 @@ impl Settings {
             store: Store::Memory(MemoryStore::new()),
             cache_enabled: true,
             cache: RwLock::new(None),
+            cache_generation: AtomicU64::new(0),
         }
     }
 
@@ -175,6 +187,7 @@ impl Settings {
         })?;
         self.store.set(key, &value).await?;
         if self.cache_enabled {
+            self.cache_generation.fetch_add(1, Ordering::AcqRel);
             let mut cache = self.cache.write().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = cache.as_mut() {
                 cached.insert(key.to_owned(), value);
@@ -184,6 +197,9 @@ impl Settings {
     }
 
     /// Store several settings at once.
+    ///
+    /// Each key is written individually (not one DB transaction). Prefer
+    /// a single `set` when atomicity across keys matters.
     pub async fn set_many<T: Serialize>(
         &self,
         items: impl IntoIterator<Item = (&str, T)>,
@@ -199,6 +215,7 @@ impl Settings {
         validate_key(key)?;
         let removed = self.store.forget(key).await?;
         if self.cache_enabled {
+            self.cache_generation.fetch_add(1, Ordering::AcqRel);
             let mut cache = self.cache.write().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = cache.as_mut() {
                 cached.remove(key);
@@ -207,14 +224,17 @@ impl Settings {
         Ok(removed)
     }
 
-    /// Delete every key starting with `prefix` (e.g. `mail.`). Returns
-    /// how many settings were removed.
+    /// Delete every key under `prefix`.
+    ///
+    /// `mail.` removes `mail.from` but not `mailbox`. A prefix without a
+    /// trailing dot matches that exact key or `prefix.*` only — so
+    /// `forget_with_prefix("mail")` does **not** delete `mailbox.host`.
     pub async fn forget_with_prefix(&self, prefix: &str) -> laravel::Result<usize> {
         let keys: Vec<String> = self
             .all()
             .await?
             .keys()
-            .filter(|key| key.starts_with(prefix))
+            .filter(|key| key_matches_prefix(key, prefix))
             .cloned()
             .collect();
         let mut removed = 0;
@@ -238,11 +258,14 @@ impl Settings {
                     return Ok(cached.clone());
                 }
             }
+            let generation = self.cache_generation.load(Ordering::Acquire);
             let loaded = self.store.all().await?;
             let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
-            // Another task may have filled the cache while we loaded; keep
-            // the newer copy rather than overwriting it with a stale one.
-            if guard.is_none() {
+            // Drop the snapshot if a write landed while we were loading,
+            // or if another task already filled a fresher cache.
+            if guard.is_none()
+                && self.cache_generation.load(Ordering::Acquire) == generation
+            {
                 *guard = Some(loaded.clone());
             }
             return Ok(guard.clone().unwrap_or(loaded));
@@ -250,19 +273,33 @@ impl Settings {
         self.store.all().await
     }
 
-    /// Every setting whose key starts with `prefix`, as key → JSON value.
+    /// Every setting under `prefix` (same matching rules as
+    /// [`forget_with_prefix`](Self::forget_with_prefix)).
     pub async fn all_with_prefix(&self, prefix: &str) -> laravel::Result<HashMap<String, Value>> {
         Ok(self
             .all()
             .await?
             .into_iter()
-            .filter(|(key, _)| key.starts_with(prefix))
+            .filter(|(key, _)| key_matches_prefix(key, prefix))
             .collect())
     }
 
     /// Drop the in-memory cache, so the next read loads the table again.
     pub fn clear_cache(&self) {
+        self.cache_generation.fetch_add(1, Ordering::AcqRel);
         *self.cache.write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+/// Match `prefix.` as a literal prefix, or `prefix` as exact / `prefix.*`.
+fn key_matches_prefix(key: &str, prefix: &str) -> bool {
+    if prefix.is_empty() {
+        return true;
+    }
+    if prefix.ends_with('.') {
+        key.starts_with(prefix)
+    } else {
+        key == prefix || key.starts_with(&format!("{prefix}."))
     }
 }
 
@@ -356,6 +393,7 @@ mod tests {
         let settings = Settings::in_memory();
         settings.set("mail.from", "a@example.com").await.unwrap();
         settings.set("mail.host", "smtp").await.unwrap();
+        settings.set("mailbox.host", "other").await.unwrap();
         settings.set("site.name", "Acme").await.unwrap();
 
         assert!(settings.has("mail.from").await.unwrap());
@@ -366,7 +404,19 @@ mod tests {
         let mail = settings.all_with_prefix("mail.").await.unwrap();
         assert_eq!(mail.len(), 1);
         assert_eq!(settings.forget_with_prefix("mail.").await.unwrap(), 1);
-        assert_eq!(settings.all().await.unwrap().len(), 1);
+        // `mail` without a trailing dot must not wipe `mailbox.*`.
+        assert!(settings.has("mailbox.host").await.unwrap());
+        assert_eq!(settings.forget_with_prefix("mail").await.unwrap(), 0);
+        assert_eq!(settings.all().await.unwrap().len(), 2);
+    }
+
+    #[test]
+    fn prefix_matching_does_not_cross_segment_boundaries() {
+        assert!(key_matches_prefix("mail.from", "mail"));
+        assert!(key_matches_prefix("mail.from", "mail."));
+        assert!(!key_matches_prefix("mailbox.host", "mail"));
+        assert!(!key_matches_prefix("mailbox.host", "mail."));
+        assert!(key_matches_prefix("mail", "mail"));
     }
 
     #[tokio::test]

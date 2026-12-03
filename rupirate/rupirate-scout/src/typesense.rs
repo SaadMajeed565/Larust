@@ -183,16 +183,20 @@ impl Engine for TypesenseEngine {
                 body.insert("filter_by".into(), json!(filter_by(filters)?));
             }
             if !sort.is_empty() {
-                let sort_by: Vec<String> = sort
-                    .iter()
-                    .map(|sort| {
-                        format!(
-                            "{}:{}",
-                            sort.field,
-                            if sort.descending { "desc" } else { "asc" }
-                        )
-                    })
-                    .collect();
+                let mut sort_by = Vec::with_capacity(sort.len());
+                for order in sort {
+                    if !crate::engine::is_safe_field_name(&order.field) {
+                        return Err(laravel::Error::msg(format!(
+                            "unsafe Typesense sort field `{}`",
+                            order.field
+                        )));
+                    }
+                    sort_by.push(format!(
+                        "{}:{}",
+                        order.field,
+                        if order.descending { "desc" } else { "asc" }
+                    ));
+                }
                 body.insert("sort_by".into(), json!(sort_by.join(", ")));
             }
             body.insert("per_page".into(), json!(per_page));
@@ -254,6 +258,12 @@ pub fn filter_by(filters: &[Filter]) -> laravel::Result<String> {
 }
 
 fn comparison(filter: &Filter) -> laravel::Result<String> {
+    if !crate::engine::is_safe_field_name(&filter.field) {
+        return Err(laravel::Error::msg(format!(
+            "unsafe Typesense filter field `{}`",
+            filter.field
+        )));
+    }
     let value = |value: &Json| -> laravel::Result<String> {
         match value {
             Json::String(text) => Ok(format!("`{}`", text.replace('`', "\\`"))),

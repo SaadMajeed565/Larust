@@ -7,6 +7,10 @@ in Rust.
 Settings live in a database table as JSON, are read through a typed API,
 and are cached in memory so a hot setting costs no query.
 
+**Important:** that cache is process-local. A write on one app instance
+does not clear another instance's cache — call `clear_cache()` (or set
+`SETTINGS_CACHE=false`) when multiple workers share the same table.
+
 ## Install
 
 ```toml

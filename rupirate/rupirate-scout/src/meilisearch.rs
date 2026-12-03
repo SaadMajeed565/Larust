@@ -11,7 +11,9 @@ use std::pin::Pin;
 use laravel::http::client::{self, PendingRequest};
 use serde_json::{json, Map, Value as Json};
 
-use crate::engine::{Document, Engine, Filter, Hit, Operator, Results, Sort};
+use crate::engine::{
+    is_safe_field_name, Document, Engine, Filter, Hit, Operator, Results, Sort,
+};
 use crate::http::{found, segment, successful};
 
 /// A Meilisearch engine: the server's URL, and its master or API key.
@@ -110,20 +112,24 @@ impl Engine for MeilisearchEngine {
             let mut body = Map::new();
             body.insert("q".into(), json!(terms));
             if !filters.is_empty() {
-                body.insert("filter".into(), json!(expression(filters)));
+                body.insert("filter".into(), json!(expression(filters)?));
             }
             if !sort.is_empty() {
-                let sort: Vec<String> = sort
-                    .iter()
-                    .map(|sort| {
-                        format!(
-                            "{}:{}",
-                            sort.field,
-                            if sort.descending { "desc" } else { "asc" }
-                        )
-                    })
-                    .collect();
-                body.insert("sort".into(), json!(sort));
+                let mut rendered = Vec::with_capacity(sort.len());
+                for order in sort {
+                    if !is_safe_field_name(&order.field) {
+                        return Err(laravel::Error::msg(format!(
+                            "unsafe Meilisearch sort field `{}`",
+                            order.field
+                        )));
+                    }
+                    rendered.push(format!(
+                        "{}:{}",
+                        order.field,
+                        if order.descending { "desc" } else { "asc" }
+                    ));
+                }
+                body.insert("sort".into(), json!(rendered));
             }
             // `page` and `hitsPerPage` make Meilisearch count every match, so
             // `totalHits` is exact.
@@ -175,31 +181,39 @@ impl Engine for MeilisearchEngine {
 
 /// The filters as a Meilisearch filter expression, such as
 /// `published = true AND rank > 2`.
-pub fn expression(filters: &[Filter]) -> String {
-    filters
-        .iter()
-        .map(|filter| {
-            let symbol = match filter.operator {
-                Operator::Eq => "=",
-                Operator::Ne => "!=",
-                Operator::Lt => "<",
-                Operator::Le => "<=",
-                Operator::Gt => ">",
-                Operator::Ge => ">=",
-                Operator::In => "IN",
-                Operator::NotIn => "NOT IN",
-            };
-            let value = match &filter.value {
-                Json::Array(values) => format!(
-                    "[{}]",
-                    values.iter().map(value).collect::<Vec<_>>().join(", ")
-                ),
-                other => value(other),
-            };
-            format!("{} {symbol} {value}", filter.field)
-        })
-        .collect::<Vec<_>>()
-        .join(" AND ")
+///
+/// Returns an error when a field name is not a safe identifier — field
+/// names are interpolated into the expression, so quotes/operators must
+/// never reach the wire.
+pub fn expression(filters: &[Filter]) -> laravel::Result<String> {
+    let mut parts = Vec::with_capacity(filters.len());
+    for filter in filters {
+        if !is_safe_field_name(&filter.field) {
+            return Err(laravel::Error::msg(format!(
+                "unsafe Meilisearch filter field `{}`",
+                filter.field
+            )));
+        }
+        let symbol = match filter.operator {
+            Operator::Eq => "=",
+            Operator::Ne => "!=",
+            Operator::Lt => "<",
+            Operator::Le => "<=",
+            Operator::Gt => ">",
+            Operator::Ge => ">=",
+            Operator::In => "IN",
+            Operator::NotIn => "NOT IN",
+        };
+        let value = match &filter.value {
+            Json::Array(values) => format!(
+                "[{}]",
+                values.iter().map(value).collect::<Vec<_>>().join(", ")
+            ),
+            other => value(other),
+        };
+        parts.push(format!("{} {symbol} {value}", filter.field));
+    }
+    Ok(parts.join(" AND "))
 }
 
 /// A value in a filter expression. Text is quoted, with `"` and `\` escaped.
@@ -222,8 +236,14 @@ mod tests {
             Filter::new("tag", Operator::In, json!(["rust", "web"])),
         ];
         assert_eq!(
-            expression(&filters),
+            expression(&filters).unwrap(),
             r#"published = true AND rank > 2 AND tag IN ["rust", "web"]"#
         );
+        assert!(expression(&[Filter::new(
+            "title OR 1=1",
+            Operator::Eq,
+            true
+        )])
+        .is_err());
     }
 }

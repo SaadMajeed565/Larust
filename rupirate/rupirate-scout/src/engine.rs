@@ -84,6 +84,9 @@ pub struct Filter {
 
 impl Filter {
     /// A filter on `field` with `operator` against `value`.
+    ///
+    /// `field` must be a safe identifier (see [`is_safe_field_name`]);
+    /// unsafe names are rejected when the engine builds a filter string.
     pub fn new(field: impl Into<String>, operator: Operator, value: impl Into<Json>) -> Self {
         Self {
             field: field.into(),
@@ -91,6 +94,24 @@ impl Filter {
             value: value.into(),
         }
     }
+}
+
+/// Hard cap on a search window so a typo cannot pull unbounded hits.
+pub const MAX_SEARCH_LIMIT: u64 = 1_000;
+
+/// Whether `name` is safe to interpolate into a Meilisearch / Algolia /
+/// Typesense filter or sort expression. Letters, digits, `_`, and `.`
+/// (nested attributes) only — spaces, quotes, and operators are rejected.
+pub fn is_safe_field_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    name.len() <= 128
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        && !name.contains("..")
+        && !name.ends_with('.')
 }
 
 /// A search's order by a field.
@@ -250,14 +271,30 @@ impl<'a> Query<'a> {
         self
     }
 
-    /// Return at most `limit` matches.
+    /// Return at most `limit` matches (clamped to [`MAX_SEARCH_LIMIT`]).
     pub fn take(mut self, limit: u64) -> Self {
-        self.limit = limit;
+        self.limit = limit.clamp(1, MAX_SEARCH_LIMIT);
         self
     }
 
     /// Run the search.
     pub async fn get(self) -> laravel::Result<Results> {
+        for filter in &self.filters {
+            if !is_safe_field_name(&filter.field) {
+                return Err(laravel::Error::msg(format!(
+                    "unsafe scout filter field `{}`",
+                    filter.field
+                )));
+            }
+        }
+        for sort in &self.sort {
+            if !is_safe_field_name(&sort.field) {
+                return Err(laravel::Error::msg(format!(
+                    "unsafe scout sort field `{}`",
+                    sort.field
+                )));
+            }
+        }
         self.engine
             .search(
                 &self.index,
@@ -265,7 +302,7 @@ impl<'a> Query<'a> {
                 &self.filters,
                 &self.sort,
                 self.offset,
-                self.limit,
+                self.limit.clamp(1, MAX_SEARCH_LIMIT),
             )
             .await
     }
@@ -398,5 +435,17 @@ mod tests {
         let document = doc(7, "Hello", true);
         assert_eq!(document.to_json("objectID")["objectID"], 7);
         assert_eq!(document.to_json("id")["id"], 7);
+    }
+
+    #[test]
+    fn field_names_reject_filter_injection() {
+        assert!(is_safe_field_name("published"));
+        assert!(is_safe_field_name("meta.rank"));
+        assert!(!is_safe_field_name(""));
+        assert!(!is_safe_field_name("1bad"));
+        assert!(!is_safe_field_name("title OR 1=1"));
+        assert!(!is_safe_field_name("title\""));
+        assert!(!is_safe_field_name("a..b"));
+        assert!(!is_safe_field_name("trailing."));
     }
 }
