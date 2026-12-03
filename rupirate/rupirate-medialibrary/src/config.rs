@@ -19,4 +19,9 @@ pub struct MediaLibraryConfig {
     /// Name of the disk recorded on each media row.
     #[env("MEDIA_DISK", default = "local")]
     pub disk: String,
+
+    /// Maximum accepted upload size in bytes. Larger payloads are rejected
+    /// before they are written to disk or the database (default: 20 MiB).
+    #[env("MEDIA_MAX_FILE_BYTES", default = 20_971_520)]
+    pub max_file_bytes: u64,
 }

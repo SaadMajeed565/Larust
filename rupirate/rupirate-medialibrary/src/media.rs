@@ -87,11 +87,25 @@ pub fn is_image_mime(mime_type: Option<&str>) -> bool {
     mime_type.is_some_and(|m| m.starts_with("image/"))
 }
 
+/// Hard caps for decoding untrusted uploads: a crafted "image" that
+/// expands to gigabytes must not take the process down.
+const MAX_IMAGE_DIMENSION: u32 = 8_192;
+const MAX_IMAGE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Resize `bytes` (any format the `image` crate reads) to fit inside the
 /// conversion's box, returning PNG bytes. Returns an error when the bytes
-/// are not a readable image.
+/// are not a readable image, or when decoding would exceed the size limits.
 pub fn generate_conversion(bytes: &[u8], conversion: &Conversion) -> Result<Vec<u8>, String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut reader = reader;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_IMAGE_ALLOC_BYTES);
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| e.to_string())?;
     let resized = img.thumbnail(conversion.width, conversion.height);
     let mut out = Cursor::new(Vec::new());
     resized

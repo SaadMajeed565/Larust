@@ -15,9 +15,16 @@
 //! // let path = shot.screenshot("example.png").unwrap();
 //! ```
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use thiserror::Error;
+
+/// Default wall-clock budget for a Chrome run when the caller did not set
+/// [`Browsershot::timeout_ms`]. Chrome's own `--timeout` flag is not enough:
+/// a hung binary can sit forever without it.
+const DEFAULT_PROCESS_TIMEOUT_MS: u64 = 60_000;
 
 /// Errors that can occur while driving headless Chrome.
 #[derive(Debug, Error)]
@@ -32,6 +39,12 @@ pub enum BrowsershotError {
         status: std::process::ExitStatus,
         /// Anything Chrome wrote to stderr.
         stderr: String,
+    },
+    /// Chrome did not finish within the configured wall-clock budget.
+    #[error("chrome timed out after {timeout_ms}ms")]
+    TimedOut {
+        /// The wall-clock budget that expired.
+        timeout_ms: u64,
     },
     /// A plain I/O error (e.g. the output path is not writable).
     #[error("I/O error: {0}")]
@@ -173,6 +186,12 @@ impl Browsershot {
             self.url.clone(),
         ];
         let output = self.execute(args)?;
+        if !output.status.success() {
+            return Err(BrowsershotError::CommandFailed {
+                status: output.status,
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            });
+        }
         String::from_utf8(output.stdout).map_err(|e| BrowsershotError::CommandFailed {
             status: output.status,
             stderr: format!("chrome returned non-UTF-8 output: {e}"),
@@ -191,16 +210,52 @@ impl Browsershot {
         Ok(output.to_path_buf())
     }
 
+    fn process_timeout_ms(&self) -> u64 {
+        self.timeout_ms.unwrap_or(DEFAULT_PROCESS_TIMEOUT_MS)
+    }
+
     fn execute(&self, args: Vec<String>) -> Result<std::process::Output, BrowsershotError> {
-        Command::new(&self.chrome_binary)
+        let mut child = Command::new(&self.chrome_binary)
             .args(&args)
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound => {
                     BrowsershotError::BinaryNotFound(self.chrome_binary.clone())
                 }
                 _ => BrowsershotError::Io(e),
-            })
+            })?;
+
+        let timeout_ms = self.process_timeout_ms();
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_status)) => {
+                    let mut stdout = Vec::new();
+                    let mut stderr = Vec::new();
+                    if let Some(mut out) = child.stdout.take() {
+                        out.read_to_end(&mut stdout)?;
+                    }
+                    if let Some(mut err) = child.stderr.take() {
+                        err.read_to_end(&mut stderr)?;
+                    }
+                    let status = child.wait()?;
+                    return Ok(std::process::Output {
+                        status,
+                        stdout,
+                        stderr,
+                    });
+                }
+                Ok(None) if Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(BrowsershotError::TimedOut { timeout_ms });
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                Err(e) => return Err(BrowsershotError::Io(e)),
+            }
+        }
     }
 }
 
@@ -291,5 +346,34 @@ mod tests {
         let url_pos = args.iter().position(|a| a == "--evil-flag").unwrap();
         assert_eq!(args[url_pos - 1], "--", "args: {args:?}");
         assert_eq!(args.last().unwrap(), "--evil-flag");
+    }
+
+    #[test]
+    fn hung_binary_is_killed_by_process_timeout() {
+        // A stub "chrome" that ignores every flag and sleeps past the
+        // budget must surface TimedOut — otherwise screenshot()/pdf()
+        // hang forever on a wedged browser.
+        let script = std::env::temp_dir().join(format!(
+            "browsershot-hang-{}.sh",
+            std::process::id()
+        ));
+        std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&script, perms).unwrap();
+        }
+        let err = Browsershot::url("https://example.com")
+            .chrome_binary(script.to_string_lossy())
+            .timeout_ms(300)
+            .screenshot("/tmp/never-browsershot-timeout.png")
+            .unwrap_err();
+        let _ = std::fs::remove_file(&script);
+        assert!(
+            matches!(err, BrowsershotError::TimedOut { timeout_ms: 300 }),
+            "got {err:?}"
+        );
     }
 }

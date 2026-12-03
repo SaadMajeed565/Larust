@@ -61,11 +61,22 @@ impl Period {
     }
 
     /// Create a period starting at `start` lasting `duration`.
-    pub fn starting_at(start: DateTime<Utc>, duration: Duration) -> Self {
-        Self {
-            start,
-            end: start + duration,
-        }
+    ///
+    /// Returns an error when `duration` is negative (that would put `end`
+    /// before `start`) or when adding `duration` overflows the timeline.
+    pub fn starting_at(
+        start: DateTime<Utc>,
+        duration: Duration,
+    ) -> Result<Self, PeriodError> {
+        let end = start
+            .checked_add_signed(duration)
+            .ok_or(PeriodError::EndBeforeStart {
+                start,
+                // Overflow has no representable end; surface the same
+                // invariant callers already handle for invalid ranges.
+                end: start,
+            })?;
+        Self::new(start, end)
     }
 
     /// The inclusive start instant.
@@ -251,8 +262,14 @@ mod tests {
 
     #[test]
     fn duration_and_starting_at() {
-        let p = Period::starting_at(dt(2026, 1, 1), Duration::days(10));
+        let p = Period::starting_at(dt(2026, 1, 1), Duration::days(10)).unwrap();
         assert_eq!(p.duration(), Duration::days(10));
         assert_eq!(p.end(), dt(2026, 1, 11));
+    }
+
+    #[test]
+    fn starting_at_rejects_negative_duration() {
+        let err = Period::starting_at(dt(2026, 1, 10), Duration::days(-3)).unwrap_err();
+        assert!(matches!(err, PeriodError::EndBeforeStart { .. }));
     }
 }

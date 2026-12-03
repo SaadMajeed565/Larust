@@ -21,6 +21,7 @@ pub struct MediaLibrary {
     root: PathBuf,
     url_prefix: String,
     disk: String,
+    max_file_bytes: u64,
     conversions: Vec<Conversion>,
 }
 
@@ -30,6 +31,7 @@ impl MediaLibrary {
             root: PathBuf::from(&config.disk_root),
             url_prefix: config.url_prefix.trim_end_matches('/').to_string(),
             disk: config.disk.clone(),
+            max_file_bytes: config.max_file_bytes.max(1),
             conversions: default_conversions(),
         }
     }
@@ -70,6 +72,12 @@ impl MediaLibrary {
         bytes: &[u8],
         mime_type: Option<&str>,
     ) -> laravel::Result<Media> {
+        if bytes.len() as u64 > self.max_file_bytes {
+            return Err(laravel::Error::msg(format!(
+                "media file exceeds the {} byte limit",
+                self.max_file_bytes
+            )));
+        }
         // SECURITY (Phase 3): the stored file name is joined onto the
         // media directory — sanitize it to one segment first, so a
         // caller-supplied `../` can never escape the media root. The
@@ -88,8 +96,17 @@ impl MediaLibrary {
         let id = id.ok_or_else(|| laravel::Error::msg("media insert returned no id"))?;
 
         let dir = self.media_dir(id);
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join(file_name), bytes)?;
+        if let Err(error) = (|| -> std::io::Result<()> {
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(dir.join(file_name), bytes)?;
+            Ok(())
+        })() {
+            // Roll back the DB row so a failed disk write cannot leave an
+            // orphan media record pointing at a missing file.
+            let _ = db::query!("DELETE FROM media WHERE id = {id}").delete().await;
+            let _ = std::fs::remove_dir_all(self.media_dir(id));
+            return Err(error.into());
+        }
 
         let mut made: Vec<String> = Vec::new();
         if is_image_mime(mime_type) {

@@ -398,6 +398,9 @@ pub fn rgb_to_hex(color: Rgb<u8>) -> String {
 }
 
 /// Escape text for embedding in SVG/XML.
+///
+/// Control characters (including NUL) are stripped — they are not valid in
+/// XML 1.0 and can break downstream SVG parsers or truncate at the first NUL.
 pub fn escape_xml(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for c in input.chars() {
@@ -407,6 +410,9 @@ pub fn escape_xml(input: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            // XML 1.0 forbids most C0 controls; drop them rather than emit
+            // illegal markup.
+            c if c.is_control() && c != '\t' && c != '\n' && c != '\r' => {}
             _ => out.push(c),
         }
     }
@@ -537,6 +543,7 @@ mod tests {
             escape_xml("Fish & Chips <delicious> \"yes\""),
             "Fish &amp; Chips &lt;delicious&gt; &quot;yes&quot;"
         );
+        assert_eq!(escape_xml("ok\0null\u{0001}ed"), "oknulled");
     }
 
     #[test]

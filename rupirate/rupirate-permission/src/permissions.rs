@@ -36,6 +36,7 @@ impl Permissions {
 
     /// Create a role, or return the existing one with the same name/guard.
     pub async fn create_role(&self, name: &str, guard: Option<&str>) -> laravel::Result<Role> {
+        validate_name(name, "role")?;
         let guard = guard.unwrap_or(&self.default_guard);
         if let Some(role) = self.find_role(name, guard).await? {
             return Ok(role);
@@ -47,7 +48,9 @@ impl Permissions {
         .insert_returning_id()
         .await?;
         let id = id.ok_or_else(|| laravel::Error::msg("role insert returned no id"))?;
-        Ok(self.find_role_by_id(id).await?.expect("role just inserted"))
+        self.find_role_by_id(id)
+            .await?
+            .ok_or_else(|| laravel::Error::msg("role row disappeared after insert"))
     }
 
     /// Create a permission, or return the existing one with the same
@@ -57,6 +60,7 @@ impl Permissions {
         name: &str,
         guard: Option<&str>,
     ) -> laravel::Result<Permission> {
+        validate_name(name, "permission")?;
         let guard = guard.unwrap_or(&self.default_guard);
         if let Some(permission) = self.find_permission(name, guard).await? {
             return Ok(permission);
@@ -68,10 +72,9 @@ impl Permissions {
         .insert_returning_id()
         .await?;
         let id = id.ok_or_else(|| laravel::Error::msg("permission insert returned no id"))?;
-        Ok(self
-            .find_permission_by_id(id)
+        self.find_permission_by_id(id)
             .await?
-            .expect("permission just inserted"))
+            .ok_or_else(|| laravel::Error::msg("permission row disappeared after insert"))
     }
 
     pub async fn find_role(&self, name: &str, guard: &str) -> laravel::Result<Option<Role>> {
@@ -428,5 +431,46 @@ impl Permissions {
     /// Clear the cached permissions (after out-of-band database changes).
     pub fn forget_cached_permissions(&self) {
         self.forget_all();
+    }
+}
+
+/// Role / permission names must be non-empty, at most 255 chars, and free
+/// of control characters. Empty names used to slip into the database and
+/// then match nothing useful in `has_role` / `can` checks.
+fn validate_name(name: &str, kind: &str) -> laravel::Result<()> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(laravel::Error::msg(format!("{kind} name must not be empty")));
+    }
+    if name.len() > 255 {
+        return Err(laravel::Error::msg(format!(
+            "{kind} name must be at most 255 characters"
+        )));
+    }
+    if name.chars().any(|c| c.is_control()) {
+        return Err(laravel::Error::msg(format!(
+            "{kind} name must not contain control characters"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::validate_name;
+
+    #[test]
+    fn rejects_empty_and_control_names() {
+        assert!(validate_name("", "role").is_err());
+        assert!(validate_name("   ", "role").is_err());
+        assert!(validate_name("ok\nname", "permission").is_err());
+        assert!(validate_name("editor", "role").is_ok());
+    }
+
+    #[test]
+    fn rejects_overlong_names() {
+        let long = "a".repeat(256);
+        assert!(validate_name(&long, "role").is_err());
+        assert!(validate_name(&"a".repeat(255), "role").is_ok());
     }
 }

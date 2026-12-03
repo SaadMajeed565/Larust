@@ -39,8 +39,8 @@ impl OpenApi {
     }
 
     /// Serialize the document to pretty JSON, as `scramble:export` writes it.
-    pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("an OpenAPI document always serializes")
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(self)
     }
 }
 

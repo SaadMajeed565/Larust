@@ -87,7 +87,7 @@ async fn registered_metadata_enriches_the_document(app: Application) {
     assert_eq!(store.tags, vec!["users"]);
     assert!(store.responses.contains_key("201"));
 
-    let json = document.to_json();
+    let json = document.to_json().expect("openapi document serializes");
     // The nested `Address` schema is hoisted into components, referenced
     // from the `User` schema.
     assert!(json.contains("#/components/schemas/Address"));

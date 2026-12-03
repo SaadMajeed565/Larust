@@ -52,8 +52,18 @@ pub struct DatabaseStore {
 
 impl DatabaseStore {
     /// A store reading the given table.
+    ///
+    /// The table name is restricted to a safe SQL identifier
+    /// (`[A-Za-z_][A-Za-z0-9_]*`, max 64 chars) so a misconfigured
+    /// `SETTINGS_TABLE` cannot inject into the query builder.
     pub fn new(table: impl Into<String>) -> Self {
-        Self { table: table.into() }
+        let table = table.into();
+        let safe = if is_safe_table_name(&table) {
+            table
+        } else {
+            "settings".to_owned()
+        };
+        Self { table: safe }
     }
 
     fn table(&self) -> db::Builder {
@@ -147,5 +157,34 @@ impl SettingsStore for MemoryStore {
             .unwrap_or_else(|e| e.into_inner())
             .remove(key)
             .is_some())
+    }
+}
+
+fn is_safe_table_name(table: &str) -> bool {
+    let mut chars = table.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    table.len() <= 64
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+#[cfg(test)]
+mod table_name_tests {
+    use super::{is_safe_table_name, DatabaseStore};
+
+    #[test]
+    fn rejects_unsafe_table_names() {
+        assert!(is_safe_table_name("settings"));
+        assert!(is_safe_table_name("app_settings"));
+        assert!(!is_safe_table_name(""));
+        assert!(!is_safe_table_name("settings;drop"));
+        assert!(!is_safe_table_name("settings-table"));
+        assert!(!is_safe_table_name("1settings"));
+        let store = DatabaseStore::new("settings;drop table users");
+        // Falls back to the default rather than embedding the payload.
+        assert_eq!(store.table, "settings");
+        assert_eq!(DatabaseStore::new("custom_settings").table, "custom_settings");
     }
 }
