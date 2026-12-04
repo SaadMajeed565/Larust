@@ -1,6 +1,81 @@
 # Changelog
 
-## 0.1.1 — 2026-12-04
+## 0.2.0 - 2026-12-04
+
+The full-feature pass: SPA authentication, test helpers, token
+hooks, a token-authenticated event, a token prefix, and prune
+`--hours`. Backward-compatible for existing tokens (pre-0.2.0
+tokens, a 40-character secret with no prefix or checksum, still
+authenticate). One small break: adding fields to `SanctumConfig`
+breaks exhaustive `SanctumConfig { ... }` literals; build configs
+with `..Default::default()` to stay forward-compatible.
+
+### Added
+
+- **SPA authentication.** `EnsureFrontendRequestsAreStateful`
+  middleware (starts a session for requests from a stateful
+  domain), `GET /{prefix}/csrf-cookie` (empty 204, or JSON 204
+  when the request wants JSON, setting the XSRF-TOKEN cookie),
+  and a dual-mode guard: a test's `acting_as`, then a first-party
+  session (with a CSRF check on state-changing requests), then
+  the bearer token. Session-authenticated requests get a transient
+  token (`["*"]`, id `0`) so `current_token()` and `tokenCan` work
+  unchanged. New config: `SANCTUM_STATEFUL_DOMAINS` (default
+  `localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1`),
+  `SANCTUM_ROUTES` (default `true`), `SANCTUM_PREFIX` (default
+  `sanctum`).
+- **`acting_as` / `stop_acting_as`** on `Sanctum`, for tests:
+  authenticate as a user without issuing a real token. The guard
+  loads the user from the acting-as id and checks the user type.
+- **Token prefix and checksum.** New config `SANCTUM_TOKEN_PREFIX`
+  (default empty). New secrets are prefix + 40 random alphanumeric
+  characters + an 8-character crc32b checksum. The checksum is not
+  verified on lookup, it only helps a human spot a mistyped token.
+- **Token hooks.** `set_token_retrieval_callback` /
+  `with_token_retrieval_callback` (find the token somewhere other
+  than the `Authorization` header) and
+  `set_token_authentication_callback` /
+  `with_token_authentication_callback` (refuse a valid token; can
+  never admit an invalid one).
+- **`TokenAuthenticated` event**, fired on a successful bearer-token
+  authentication. Not fired for SPA or `acting_as` requests.
+- **`PersonalAccessToken::cant`** (the inverse of `can`) and
+  **`is_transient`** (id `0`, a transient SPA or `acting_as`
+  token), plus `PersonalAccessToken::transient`.
+- **`prune_expired_older_than(hours)`** and `sanctum:prune-expired
+  --hours` (default 24, upstream parity). Also deletes tokens
+  created more than `expiration + hours` ago when `SANCTUM_EXPIRATION`
+  is set.
+- **`Sanctum::from_frontend`, `current_request_host`, and
+  `current_application_url_with_port`** helpers.
+
+### Not added, with reasons
+
+- **Custom token model** (`usePersonalAccessTokenModel`): not
+  implementable backward-compatibly. The token model is a concrete
+  `#[model]` struct; making the crate generic over it would be a
+  breaking change. The token hooks are the customisation path.
+- **`sanctum.guard` config**: not applicable. The framework has one
+  session guard per application, so the guard checks the session
+  for its own user type.
+- **`AuthenticateSession` middleware**: not needed. The framework's
+  session guard already invalidates sessions on password change.
+
+### Notes
+
+- API routes need `EncryptCookies` before
+  `EnsureFrontendRequestsAreStateful`: the session cookie is
+  encrypted by the web group, and the session cannot be read from
+  an encrypted cookie. Without it, first-party requests silently
+  get a fresh empty session and a 401.
+- The `_token` form field is not read for CSRF: form clients send
+  the token in `X-CSRF-TOKEN` or `X-XSRF-TOKEN`.
+- The app URL is not auto-added to the stateful list: add the
+  production domain to `SANCTUM_STATEFUL_DOMAINS` explicitly.
+- Tests: 31 passed before this release, 61 after (8 lib unit, 18
+  package, 20 red-team, 8 SPA, 7 doctests).
+
+## 0.1.1 - 2026-12-04
 
 - Docs only, no code changed. The README now shows the path dependency
   without the `/rupirate/` folder (`rupirate-sanctum = { path = "../rupirate-sanctum" }`),
@@ -8,7 +83,7 @@
   through the full migration detail plus a Commands section
   (`laravel sanctum:prune-expired`).
 
-## 0.1.0 — 2026-12-04
+## 0.1.0 - 2026-12-04
 
 First release.
 
@@ -46,10 +121,10 @@ and a red-team re-attack. All 21 fixed; see `SANCTUM-AUDIT.md` and
 
 ### Added
 
-- `list_tokens_for` — a user's tokens, oldest first (hash only).
-- `revoke_for_user` — revoke one of a user's tokens by id, scoped
+- `list_tokens_for` - a user's tokens, oldest first (hash only).
+- `revoke_for_user` - revoke one of a user's tokens by id, scoped
   to that user.
-- `revoke_all_for_type` — revoke by stored type name + id, the
+- `revoke_all_for_type` - revoke by stored type name + id, the
   escape hatch for tokens orphaned by a model move or a deleted user.
 - `SANCTUM_REFRESH_LAST_USED_AT` config (default `true`). Off, a
   successful authentication stops writing `last_used_at` (R-L7).

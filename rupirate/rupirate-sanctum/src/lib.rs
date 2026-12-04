@@ -1,12 +1,14 @@
-//! API-token authentication for Laravel Rust, in the spirit of
-//! laravel/sanctum.
+//! API-token and SPA-cookie authentication for Laravel Rust, in the
+//! spirit of laravel/sanctum.
 //!
-//! This package is only the gap the framework leaves: Laravel Rust
-//! 0.1.4 has session auth and the `RequestGuard` pattern, but no
-//! personal-access-token model. So this crate adds one — tokens with
-//! abilities and expiry, a bearer-token guard, and abilities middleware
-//! — and nothing else. SPA cookie auth is deliberately not built: the
-//! framework's session guard already covers it.
+//! This package is the gap the framework leaves: Laravel Rust 0.1.4
+//! has session auth and the `RequestGuard` pattern, but no
+//! personal-access-token model and no first-party SPA mode. So this
+//! crate adds both — tokens with abilities and expiry, a bearer-token
+//! guard, abilities middleware, and cookie-based SPA auth
+//! (stateful domains, a csrf-cookie endpoint, a stateful middleware,
+//! and a dual-mode guard) — plus test helpers (`acting_as`) and the
+//! token hooks upstream exposes.
 //!
 //! ```no_run
 //! # use laravel::Application;
@@ -67,15 +69,22 @@
 
 pub mod commands;
 pub mod config;
+pub mod events;
 pub mod guard;
 pub mod middleware;
 pub mod models;
 pub mod provider;
 pub mod sanctum;
 
+mod crc;
+
 pub use config::SanctumConfig;
+pub use events::TokenAuthenticated;
 pub use guard::SanctumGuard;
-pub use middleware::{CheckAbilities, CheckAbility};
+pub use middleware::{CheckAbilities, CheckAbility, EnsureFrontendRequestsAreStateful};
 pub use models::PersonalAccessToken;
 pub use provider::SanctumServiceProvider;
-pub use sanctum::{NewAccessToken, Sanctum, SANCTUM_TOKEN_ID_KEY};
+pub use sanctum::{
+    NewAccessToken, Sanctum, TokenAuthenticationCallback, TokenRetrievalCallback,
+    SANCTUM_TOKEN_ID_KEY, SANCTUM_TRANSIENT_TOKEN_KEY,
+};

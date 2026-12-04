@@ -533,6 +533,7 @@ async fn huge_expiration_errors_instead_of_panicking(app: Application) {
     let huge = Sanctum::new(SanctumConfig {
         expiration_minutes: u64::MAX,
         refresh_last_used_at: true,
+        ..Default::default()
     });
     assert!(
         huge.create_token(&user, "api", &["read"], None)
@@ -543,6 +544,7 @@ async fn huge_expiration_errors_instead_of_panicking(app: Application) {
     let overflow = Sanctum::new(SanctumConfig {
         expiration_minutes: i64::MAX as u64,
         refresh_last_used_at: true,
+        ..Default::default()
     });
     assert!(
         overflow
@@ -573,6 +575,7 @@ async fn last_used_at_refresh_can_be_disabled(app: Application) {
     let no_refresh = Sanctum::new(SanctumConfig {
         expiration_minutes: 0,
         refresh_last_used_at: false,
+        ..Default::default()
     });
     let created = no_refresh
         .create_token(&user, "api", &["read"], None)
@@ -594,6 +597,7 @@ async fn non_default_expiration_is_applied(app: Application) {
     let timed = Sanctum::new(SanctumConfig {
         expiration_minutes: 60,
         refresh_last_used_at: true,
+        ..Default::default()
     });
     let created = timed
         .create_token(&user, "api", &["read"], None)
@@ -685,4 +689,147 @@ async fn token_indexes_exist(app: Application) {
             .unwrap(),
         "index on expires_at exists"
     );
+}
+
+/// Acting as a user must not authenticate as an admin: the
+/// acting-as type is checked exactly like a bearer token's type.
+/// Before the type check this would have loaded the admin with
+/// the same id.
+#[laravel::test(app = create)]
+async fn acting_as_user_does_not_authenticate_as_admin(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("user@example.com").await;
+    let _admin = make_admin("admin@example.com").await;
+
+    sanctum.acting_as(&user, &["*"]);
+    app.get("/api/admin-me").await.assert_unauthorized();
+    app.get("/api/me")
+        .await
+        .assert_ok()
+        .assert_see("user@example.com");
+}
+
+/// Acting as a user that no longer exists must not authenticate:
+/// the guard loads the user itself, so a deleted user is a guest,
+/// not a stale identity.
+#[laravel::test(app = create)]
+async fn acting_as_deleted_user_is_a_guest(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("ghost@example.com").await;
+    sanctum.acting_as(&user, &["*"]);
+    user.delete().await.unwrap();
+    app.get("/api/me").await.assert_unauthorized();
+}
+
+/// A retrieval callback that returns garbage must not
+/// authenticate: the returned string still goes through the
+/// token lookup and hash check.
+#[laravel::test(app = create)]
+async fn retrieval_callback_garbage_does_not_authenticate(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    sanctum.set_token_retrieval_callback(|_| {
+        Some("1|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned())
+    });
+    app.get("/api/me").await.assert_unauthorized();
+}
+
+/// An authentication callback that returns `true` for an invalid
+/// token must not admit it: the callback cannot override
+/// Sanctum's own checks (unknown id, wrong secret, wrong type,
+/// expired).
+#[laravel::test(app = create)]
+async fn authentication_callback_cannot_admit_an_invalid_token(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("taylor@example.com").await;
+    let _created = sanctum
+        .create_token(&user, "api", &["read"], None)
+        .await
+        .unwrap();
+
+    // Allow everything the callback sees.
+    sanctum.set_token_authentication_callback(|_, _| true);
+    // An unknown token id still fails (there is no token to call
+    // the callback with).
+    app.get("/api/me")
+        .header(
+            "authorization",
+            "Bearer 999|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )
+        .await
+        .assert_unauthorized();
+    // A wrong secret still fails.
+    app.get("/api/me")
+        .header(
+            "authorization",
+            "Bearer 1|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )
+        .await
+        .assert_unauthorized();
+    // A token for the wrong user type still fails, even though the
+    // callback said yes.
+    let admin = make_admin("admin@example.com").await;
+    let admin_token = sanctum
+        .create_token(&admin, "api", &["read"], None)
+        .await
+        .unwrap();
+    app.get("/api/me")
+        .header(
+            "authorization",
+            format!("Bearer {}", admin_token.plain_text_token),
+        )
+        .await
+        .assert_unauthorized();
+}
+
+/// Revoking a transient token is a no-op and must not delete a
+/// real token: a transient token has id `0`, and there is no row
+/// with id `0`.
+#[laravel::test(app = create)]
+async fn revoking_a_transient_token_deletes_nothing(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("taylor@example.com").await;
+    let created = sanctum
+        .create_token(&user, "api", &["read"], None)
+        .await
+        .unwrap();
+
+    sanctum.acting_as(&user, &["*"]);
+    let transient = rupirate_sanctum::PersonalAccessToken::transient(
+        std::any::type_name::<User>(),
+        &user.id.to_string(),
+        &["*".to_owned()],
+    );
+    assert!(transient.is_transient());
+    sanctum.revoke(transient).await.unwrap();
+    // The real token survives.
+    assert!(sanctum
+        .find_token(&created.plain_text_token)
+        .await
+        .unwrap()
+        .is_some());
+    let _ = app;
+}
+
+/// A bearer token with a tampered checksum still fails when the
+/// secret is wrong: the checksum is only a label, the SHA-256
+/// hash is the check. (A token whose checksum was altered but
+/// whose random part is intact authenticates — the checksum is
+/// not verified on lookup, by design, so old tokens keep
+/// working.)
+#[laravel::test(app = create)]
+async fn tampered_secret_still_fails(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("taylor@example.com").await;
+    let created = sanctum
+        .create_token(&user, "api", &["read"], None)
+        .await
+        .unwrap();
+    let (id, secret) = created.plain_text_token.split_once('|').unwrap();
+    let mut tampered = secret.to_owned();
+    tampered.replace_range(0..1, "z");
+    assert!(sanctum
+        .find_token(&format!("{id}|{tampered}"))
+        .await
+        .unwrap()
+        .is_none());
 }

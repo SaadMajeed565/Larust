@@ -10,20 +10,24 @@ created. After that, only its hash is stored, so even a leaked
 database never reveals a usable token.
 
 This is the same idea as Laravel Sanctum for PHP, built for Laravel
-Rust. It covers one gap in the framework. Laravel Rust 0.1.4 has
+Rust. It covers two gaps in the framework. Laravel Rust 0.1.4 has
 session auth and the `RequestGuard` pattern, but no personal access
-token model. Sanctum adds that model, a bearer token guard, and
-abilities middleware, and nothing else.
+token model and no first-party SPA mode. Sanctum adds both: the
+token model, a bearer token guard, and abilities middleware, plus
+cookie-based SPA auth (stateful domains, a csrf-cookie endpoint, a
+stateful middleware, and a dual-mode guard).
 
 A token belongs to one user and carries a list of abilities, like
 `notes:read` or `notes:write`. A route can demand a token, and can
 demand that the token has a given ability. A token can expire. A
-token can be revoked. That is the whole crate.
+token can be revoked. That is the token half of the crate.
 
-Sanctum does not do browser sessions. If your user signs in through
-a web page and you keep them signed in with a cookie, use the
-framework's session guard for that. Sanctum is for API calls made
-with a token in the `Authorization` header.
+The other half is SPA auth. A first-party single-page app on the
+same top-level domain signs in through the app's normal session
+login, and then calls the API with the session cookie. Sanctum
+authenticates those requests from the session, but only when they
+come from a first-party origin, and only with a CSRF check on
+state-changing requests. See [SPA authentication](#spa-authentication).
 
 This guide walks through the whole thing in order: install, a
 working example, each operation, how it works inside, and what to
@@ -38,7 +42,7 @@ Add the crate to your app's `Cargo.toml`. From crates.io:
 
 ```toml
 [dependencies]
-rupirate-sanctum = "0.1.1"
+rupirate-sanctum = "0.2.0"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>, use the path dependency:
@@ -217,12 +221,17 @@ detail.
 
 A token has two parts. The plaintext is `{id}|{secret}`. The id is
 the token's row id in the `personal_access_tokens` table. The secret
-is 40 random alphanumeric characters, about 238 bits of entropy.
+is the configured prefix, 40 random alphanumeric characters, and an
+8-character crc32b checksum, about 238 bits of entropy in the
+random part. The checksum is not a secret and is not verified on
+lookup; it only helps a human spot a truncated or mistyped token.
 The plaintext is shown exactly once, when the token is created. The
 database stores only the SHA-256 hash of the secret, never the
 plaintext. A leaked database never reveals a usable token, because
 the hash cannot be turned back into the secret, and guessing a
-238-bit secret is infeasible.
+238-bit secret is infeasible. Tokens issued before 0.2.0 (a
+40-character secret, no prefix, no checksum) still authenticate:
+the lookup hashes whatever secret is presented.
 
 The row also stores who the token belongs to, a human name, the
 abilities as a JSON array, and two timestamps. The owner is stored
@@ -244,7 +253,8 @@ let sanctum = app.resolve::<Sanctum>().await;
 let created = sanctum
     .create_token(&user, "laptop", &["notes:read", "notes:write"], None)
     .await?;
-// show created.plain_text_token now, e.g. `42|aB3dE5...` (40 secret chars)
+// show created.plain_text_token now, e.g. `42|aB3dE5...`
+// (a prefix, 40 random chars, and an 8-char checksum)
 ```
 
 The arguments, in order:
@@ -281,9 +291,15 @@ token or secret value.
 
 ## Protecting routes
 
-Protect a route with the guard. The guard reads the `Authorization:
-Bearer` header, looks the token up, checks the secret against the
-stored hash in constant time, rejects expired tokens, and loads the
+Protect a route with the guard. The guard authenticates in three
+ways, in order: a test's `acting_as`, a first-party session (SPA
+mode), then the bearer token. This section is the bearer-token
+way. The other two are in [SPA authentication](#spa-authentication)
+and [Testing](#testing).
+
+For a bearer token, the guard reads the `Authorization: Bearer`
+header, looks the token up, checks the secret against the stored
+hash in constant time, rejects expired tokens, and loads the
 owning user. It only loads the user when the token belongs to the
 guard's user type. A token minted for `User` never authenticates as
 `Admin`, even when both are id 1. The check runs before the token id
@@ -329,6 +345,109 @@ The guard loads the user with the model's own query, so it works
 for model users. Users stored some other way need their own guard
 built on `Sanctum::find_token`. See [How it works](#how-it-works).
 
+## SPA authentication
+
+A first-party single-page app signs in through the app's normal
+session login and then calls the API with the session cookie. The
+SPA and the API share the same top-level domain. They may be
+different subdomains, for example the SPA at `app.example` and the
+API at `api.example`, but not different domains. That is the
+first-party rule, and it is what keeps a third-party site from
+riding a logged-in user's session.
+
+The flow, in order:
+
+1. **Tell Sanctum which origins are first-party.** Set
+   `SANCTUM_STATEFUL_DOMAINS` to a comma-separated list of `host`
+   or `host:port` values, for example
+   `SANCTUM_STATEFUL_DOMAINS=localhost,localhost:3000,app.example`.
+   The default is the localhost list, for local development. The
+   app URL is not added automatically: add the production domain
+   explicitly. An empty list disables SPA mode entirely, and the
+   guard then only accepts bearer tokens.
+2. **The SPA gets a CSRF cookie.** Before logging in, the SPA
+   calls `GET /sanctum/csrf-cookie`. The provider registers this
+   route when `routes` is on (the default). The response is an
+   empty 204, or a JSON 204 when the request wants JSON, and it
+   sets the `XSRF-TOKEN` cookie. The cookie is the point: the SPA
+   sends its value back in an `X-XSRF-TOKEN` header on
+   state-changing requests.
+3. **The SPA logs in.** Through the app's normal session login, a
+   web route. Later requests carry the session cookie.
+4. **The API routes run the stateful middleware and the guard.**
+   On API routes, attach `EncryptCookies` and
+   `EnsureFrontendRequestsAreStateful` before the guard:
+
+```rust
+use laravel::cookie::EncryptCookies;
+use rupirate_sanctum::EnsureFrontendRequestsAreStateful;
+
+routing.api(|route| {
+    route
+        .middleware(EncryptCookies::default())
+        .middleware(EnsureFrontendRequestsAreStateful)
+        .middleware(Authenticate::via::<SanctumGuard<User>>())
+        .group(|route| {
+            route.get("/me", me);
+        });
+});
+```
+
+`EncryptCookies` is required. The session cookie is encrypted
+(the web group's `EncryptCookies` encrypts it when the user logs
+in), and the session cannot be read from an encrypted cookie.
+Without it, first-party requests silently get a fresh empty
+session and a `401`. The web group already includes
+`EncryptCookies` and `StartSession`, so API routes in the web
+group do not need this middleware for the session. The guard's
+first-party check still applies there.
+
+How the guard decides, for each request:
+
+- It reads the `Referer` header, else the `Origin` header. When
+  neither is present, the request is not from a frontend, and the
+  session is never consulted. When one is present, its scheme is
+  stripped, a trailing `/` is ensured, and it is matched against
+  each stateful domain as a `{domain}/*` glob. `*` matches any run
+  of characters, so `*.example.com` covers every subdomain. The
+  placeholder `__SANCTUM_CURRENT_REQUEST_HOST__` in a stateful
+  domain is replaced by the request's own host before matching.
+- When the request is from a frontend, the guard loads the session
+  user through the framework's session guard. A third-party
+  request never gets this far.
+- A state-changing session request, anything but GET, HEAD, or
+  OPTIONS, must also pass a CSRF check. The `Sec-Fetch-Site:
+  same-origin` header vouches for the request, so it passes.
+  Otherwise the token must match the session's CSRF token, in
+  constant time, from the `X-CSRF-TOKEN` header (the plain token)
+  or the `X-XSRF-TOKEN` header (the encrypted XSRF-TOKEN cookie
+  value, as JavaScript sends it). A failed CSRF check is a `419`.
+  The `_token` form field is not read, so form clients send the
+  token in a header.
+- A session-authenticated request gets a transient token with
+  `["*"]`. It is an in-memory token, id `0`, never written to the
+  database, so `current_token()` returns a token and `tokenCan` is
+  always true, upstream Laravel's `TransientToken`. Use
+  `is_transient()` to tell it apart from a bearer token. Revoking
+  a transient token is a no-op: nothing is stored, so there is
+  nothing to delete.
+
+A bearer token still works on the same routes, with or without an
+Origin header. The guard tries, in order: a test's `acting_as`, a
+first-party session, then the bearer token. A successful bearer
+authentication fires the `TokenAuthenticated` event. A
+session-authenticated request does not: it is not a token
+authentication. See [Events](#events).
+
+The session cookie is `HttpOnly` and `SameSite=Lax` by default.
+The XSRF-TOKEN cookie is not `HttpOnly`, so JavaScript can read it
+and send it back in `X-XSRF-TOKEN`. The login flow, in the SPA,
+is: `GET /sanctum/csrf-cookie`, then `POST /login` with the
+`X-XSRF-TOKEN` header, then API calls with the session cookie and
+the same header on state-changing requests. When the session
+expires, the API answers 401 or 419, and the SPA sends the user
+back to login.
+
 ## Abilities
 
 Abilities say what a token may do. There are two middleware, one
@@ -367,7 +486,8 @@ all. A gate with no requirements is a gate that is always closed,
 never always open.
 
 You can also check abilities in code, on the token row. The
-`PersonalAccessToken` model has `can`, `can_all`, and `can_any`:
+`PersonalAccessToken` model has `can`, `cant`, `can_all`, and
+`can_any`:
 
 ```rust
 let token = sanctum.current_token().await?;
@@ -375,8 +495,13 @@ if let Some(token) = token {
     if token.can("notes:write") {
         // the current token may write notes
     }
+    if token.cant("notes:delete") {
+        // the current token may not delete notes
+    }
 }
 ```
+
+`cant` is the inverse of `can`, upstream Laravel's `tokenCant`.
 
 `can` checks one ability, with `*` granting everything.
 `can_all` checks every ability in the list and is false for an
@@ -519,28 +644,134 @@ The command does the same thing from the console:
 
 ```bash
 laravel sanctum:prune-expired
+laravel sanctum:prune-expired --hours 48
 ```
 
-It prints how many tokens were pruned. Schedule it daily so the
-table stays small:
+By default only tokens that expired more than 24 hours ago are
+deleted (upstream Laravel's `--hours=24`): a token that expired
+minutes ago is kept, so the auth-failure log still says "expired"
+for it instead of "unknown token id", and an operator can still
+see it in the audit log. Pass `--hours 0` to delete every
+expired token. When `SANCTUM_EXPIRATION` is set, tokens created
+more than `expiration + hours` ago are deleted too, even when they
+have no expiry of their own. It prints how many tokens were pruned.
+Schedule it daily so the table stays small:
 
 ```rust
 schedule.command("sanctum:prune-expired").daily();
 ```
 
 Pruning is logged at info with the count. Tokens without an expiry
-are never pruned.
+are never pruned by the default run. The same thing is available in
+code as `Sanctum::prune_expired()` and
+`Sanctum::prune_expired_older_than(hours)`.
+
+## Testing
+
+Authenticate as a user in a feature test without issuing a real
+token. `Sanctum::acting_as` is upstream Laravel's `Sanctum::actingAs`:
+
+```rust
+let sanctum = app.resolve::<Sanctum>().await;
+sanctum.acting_as(&user, &["notes:read"]);
+// requests are now authenticated as this user, with a transient
+// token carrying ["notes:read"]
+sanctum.stop_acting_as(); // guests again
+```
+
+The guard loads the user itself from the acting-as id, so a test
+that deletes the user mid-test gets a guest, not a stale user. The
+acting-as type is checked exactly like a bearer token's type: acting
+as a `User` never authenticates as an `Admin`. The state lives on
+the service until `stop_acting_as` or the application is dropped,
+and it never touches the database, so no token is issued that could
+leak anywhere.
+
+`acting_as` is for tests only. Production code that calls it
+authenticates every later request as that user. Do not call it in a
+handler or a command.
+
+## Customising token auth
+
+Two hooks let the application change how tokens are found and
+whether they authenticate. They are upstream Laravel's
+`getAccessTokenFromRequestUsing` and
+`authenticateAccessTokensUsing`.
+
+A retrieval callback finds the token somewhere other than the
+`Authorization` header. It receives the request and returns the
+plaintext token (`{id}|{secret}`), or `None` to fall back to the
+bearer header:
+
+```rust
+sanctum.set_token_retrieval_callback(|request| {
+    request.header("x-api-token").map(str::to_owned)
+});
+```
+
+Use it when tokens arrive somewhere else: a cookie, a query
+parameter, a custom header. Never accept a token from a place an
+attacker can set without the user knowing, such as a query
+parameter on a GET that a browser follows. The returned string
+still goes through the token lookup and the hash check, so a
+garbage value authenticates nothing.
+
+An authentication callback decides whether a token authenticates,
+after Sanctum's own checks. It receives the token and whether the
+token passed Sanctum's checks (known id, matching secret, right
+user type, not expired). Returning `false` refuses a valid token.
+Returning `true` cannot admit an invalid one: a token that failed
+Sanctum's checks never authenticates, whatever the callback says:
+
+```rust
+sanctum.set_token_authentication_callback(|token, valid| {
+    valid && token.name != "suspended"
+});
+```
+
+Both hooks are set on the resolved service, usually once at boot.
+The `with_*` variants (`with_token_retrieval_callback`,
+`with_token_authentication_callback`) register the same hooks
+while building the service by hand.
+
+## Events
+
+A successful bearer-token authentication fires a
+`TokenAuthenticated` event, upstream Laravel's event of the same
+name. It carries the token row. The row holds only the stored hash,
+never the plaintext, so it is safe to log or pass to a listener:
+
+```rust
+use laravel::event::Event;
+use rupirate_sanctum::TokenAuthenticated;
+
+async fn on_token_authenticated(event: Event<TokenAuthenticated>) {
+    // e.g. record the token's last-seen IP, or alert on a new device.
+    let _ = event.token.id;
+}
+```
+
+Register the listener with `ApplicationBuilder::with_events`.
+Session-authenticated (SPA) requests and `acting_as` do not fire
+it: those are not token authentications. An event with no listeners
+dispatches successfully, so an application that does not listen for
+it pays nothing. A listener that fails does not fail the request:
+the guard logs the failure and continues.
 
 ## Configuration
 
-Sanctum has two settings. Both come from environment variables,
-and both have defaults. The application can override them in
+Sanctum has six settings. All come from environment variables,
+and all have defaults. The application can override them in
 `src/config/` like any other section.
 
 | Setting | Env | Default |
 | --- | --- | --- |
 | Token lifetime, in minutes (`0` = never expires) | `SANCTUM_EXPIRATION` | `0` |
 | Refresh `last_used_at` on each authentication | `SANCTUM_REFRESH_LAST_USED_AT` | `true` |
+| First-party origins for SPA auth, comma-separated | `SANCTUM_STATEFUL_DOMAINS` | `localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1` |
+| Prefix for new token secrets | `SANCTUM_TOKEN_PREFIX` | `` (empty) |
+| Register the `csrf-cookie` route | `SANCTUM_ROUTES` | `true` |
+| URL prefix for the `csrf-cookie` route | `SANCTUM_PREFIX` | `sanctum` |
 
 Read the current config from the service:
 
@@ -548,6 +779,7 @@ Read the current config from the service:
 let config = sanctum.config();
 println!("expiry: {} minutes", config.expiration_minutes);
 println!("refresh last used: {}", config.refresh_last_used_at);
+println!("stateful domains: {:?}", config.stateful_domains);
 ```
 
 `SANCTUM_EXPIRATION` sets the lifetime of new tokens in minutes.
@@ -562,6 +794,29 @@ on read-heavy APIs or on SQLite, where concurrent requests
 serialize on the token row's write lock. With it off, `last_used_at`
 stops updating and authentication stops paying a write per request.
 
+`SANCTUM_STATEFUL_DOMAINS` lists the first-party origins that may
+use cookie (SPA) authentication, as a comma-separated list of
+`host` or `host:port` values. See [SPA authentication](#spa-authentication).
+An empty list disables SPA mode entirely.
+
+`SANCTUM_TOKEN_PREFIX` is added to every new token secret, before
+the random part (upstream Laravel's `token_prefix`). Empty by
+default. The prefix is part of the secret that gets hashed, so it
+is not a secret itself: it is a label, useful when one application
+issues tokens for several services and an operator wants to tell
+them apart at a glance. Changing it does not invalidate tokens
+already issued.
+
+`SANCTUM_ROUTES` turns the provider's `GET /{prefix}/csrf-cookie`
+endpoint on or off. Turn it off when the application registers the
+route itself, or when the API has no SPA at all. `SANCTUM_PREFIX`
+is the URL prefix for that route; upstream Laravel uses `sanctum`.
+
+The app URL (`APP_URL`) is read for
+`Sanctum::current_application_url_with_port`, but it is NOT added
+to the stateful list automatically. Add the production domain to
+`SANCTUM_STATEFUL_DOMAINS` explicitly.
+
 ## How it works
 
 This section follows one request through the crate, and follows one
@@ -574,48 +829,66 @@ Say Ada, user id 42, calls `GET /me` with the header
 `Authorization: Bearer 42|aB3dE5...`. The route has the guard and
 no abilities middleware.
 
-First, the guard runs. It reads the bearer token from the header.
+First, the guard runs. It checks a test's `acting_as`: when a test
+called `acting_as`, and the acting-as type matches this guard's
+user type, the user is loaded and a transient token is stashed, and
+the request is authenticated without a bearer token at all. Then
+it checks the session, but only when the request comes from a
+first-party frontend: its `Referer` or `Origin` must match a
+stateful domain. When it does, the session user is loaded and a
+transient token with `["*"]` is stashed. A third-party request
+never gets this far. A state-changing session request must also
+pass the CSRF check, or it gets a `419`. Only when neither of
+those applies does the guard read the bearer token.
+
 It hands the plaintext to `Sanctum::find_token`. That method
-rejects the token at once when it is longer than 256 characters,
-before hashing it and before touching the database. Then it splits
-the plaintext on `|`. The part before the `|` is the id, `42`. The
-part after it is the secret. It loads the row with that id. When
-the row is missing, it logs a warning with the id and returns
-`None`. When the row exists, it hashes the presented secret with
-SHA-256 and compares it to the stored hash in constant time. A
-wrong secret logs a warning with the id and returns `None`. Then it
-checks expiry. An expired token logs a warning with the id and
-returns `None`. Then, unless the refresh config is off, it writes
-the token's `last_used_at`. A failed refresh never rejects a valid
-token. A success logs at debug.
+rejects the token at once when it is longer than 256 characters
+plus the configured prefix length, before hashing it and before
+touching the database. Then it splits the plaintext on `|`. The
+part before the `|` is the id, `42`. The part after it is the
+secret. It loads the row with that id. When the row is missing, it
+logs a warning with the id and returns `None`. When the row exists,
+it hashes the presented secret with SHA-256 and compares it to
+the stored hash in constant time. A wrong secret logs a warning
+with the id and returns `None`. Then it checks expiry. An expired
+token logs a warning with the id and returns `None`. Then, unless
+the refresh config is off, it writes the token's `last_used_at`.
+A failed refresh never rejects a valid token. A success logs at
+debug.
 
 Next, the guard checks the token's type. The row says
 `tokenable_type` is `app::models::User`, and the guard is
 `SanctumGuard<User>`, so they match. When they do not match, the
 guard logs a warning and returns `None`. This check runs before the
 token id is stashed in the context and before the user id is
-parsed, so a cross-type token cannot crash the request.
+parsed, so a cross-type token cannot crash the request. A
+token-authentication callback, when one is registered, may refuse
+a valid token here, but it cannot admit one that failed the checks
+above.
 
 Then the guard stashes the token id in the request context, under
-the key `sanctum_token_id`, and loads the user with the model's own
-query. The handler receives the user through the `Authenticated`
-extractor.
+the key `sanctum_token_id`, and fires the `TokenAuthenticated`
+event (a listener that fails does not fail the request), and loads
+the user with the model's own query. The handler receives the user
+through the `Authenticated` extractor.
 
 When the route also has an abilities middleware, it runs after the
 guard. It reloads the token from the stashed id, through
-`current_token()`, which re-checks expiry. It calls `can_all` for
-`CheckAbilities` or `can_any` for `CheckAbility`. When the check
-fails, the request gets a 403. When there is no token at all, it
-also gets a 403, because the middleware sees no token id in the
-context.
+`current_token()`, which re-checks expiry. For a transient token
+(id `0`) it rebuilds the row from the data the guard stashed. It
+calls `can_all` for `CheckAbilities` or `can_any` for
+`CheckAbility`. When the check fails, the request gets a 403. When
+there is no token at all, it also gets a 403, because the
+middleware sees no token id in the context.
 
 ### A token's life
 
 A token is created by `create_token`. The service generates a
-40-character random secret, hashes it with SHA-256, and writes the
-row: the user type and id, the name, the hash, the abilities as a
-JSON array, and the expiry. It returns the row plus the plaintext.
-The plaintext is shown once and never stored.
+40-character random secret, adds the configured prefix and an
+8-character crc32b checksum, hashes the whole secret with SHA-256,
+and writes the row: the user type and id, the name, the hash, the
+abilities as a JSON array, and the expiry. It returns the row plus
+the plaintext. The plaintext is shown once and never stored.
 
 The token authenticates requests as above, refreshing
 `last_used_at` each time unless the refresh config is off.
@@ -626,19 +899,36 @@ next lookup returns `None`. Or it is pruned, when the prune command
 deletes expired rows. Revocation and pruning are logged at info
 with the token id.
 
+A transient token, by contrast, lives for one request. The guard
+builds it in memory when a session or `acting_as` authenticates a
+request, gives it id `0` and the abilities `["*"]` (or the
+abilities the test passed to `acting_as`), and stashes it in the
+request context. It is never written to the database, and revoking
+it is a no-op.
+
 ## What it does not do
 
 Sanctum is deliberately small. These are out of scope, by design:
 
-- **No browser sessions.** Sanctum does not do SPA cookie auth.
-  Use the framework's session guard for browser sessions. Sanctum
-  is for API calls with a bearer token.
-- **No routes of its own.** Sanctum adds no HTTP routes. There is
-  no built-in endpoint for creating or revoking tokens. Your app
-  writes those handlers, like the one in
-  [Quickstart](#quickstart), using the `Sanctum` service.
-- **No rate limiting.** Because Sanctum has no routes, it cannot
-  throttle authentication. Rate-limit bearer-guarded routes with
+- **No custom token model.** Upstream PHP has
+  `usePersonalAccessTokenModel`; this crate does not. The token
+  model is a concrete `#[model]` struct, and making the crate
+  generic over it would be a breaking change. The token hooks,
+  a retrieval callback and an authentication callback, are the
+  way to customise token auth.
+- **No `sanctum.guard` config.** Upstream lets the app choose the
+  session guards to try. The framework has one session guard per
+  application, so the guard checks the session for its own user
+  type.
+- **No `AuthenticateSession` middleware.** The framework's session
+  guard already invalidates sessions on password change.
+- **No token endpoints.** Sanctum registers exactly one route,
+  `GET /{prefix}/csrf-cookie` (for SPA auth). There is no built-in
+  endpoint for creating or revoking tokens. Your app writes those
+  handlers, like the one in [Quickstart](#quickstart), using the
+  `Sanctum` service.
+- **No rate limiting on the bearer path.** Sanctum has no
+  rate-limiting middleware. Rate-limit bearer-guarded routes with
   the framework's throttle middleware, and watch the auth-failure
   logs. See [Security](#security).
 - **No token binding.** A stolen bearer token is fully usable.
@@ -720,11 +1010,29 @@ infeasible. A slow hash would be a breaking schema change with no
 security gain at this entropy, so the format was deliberately not
 changed.
 
+### SPA auth is first-party only
+
+A session authenticates a request only when it comes from a
+stateful domain. A third-party origin, or a request with no
+`Referer` or `Origin`, never consults the session and gets a `401`
+unless it carries a valid bearer token. The stateful list is the
+only thing that decides this: do not add a wildcard or a domain
+you do not own. A state-changing session request also needs a CSRF
+token, or `Sec-Fetch-Site: same-origin`, or it gets a `419`.
+
+### `acting_as` is test-only
+
+`acting_as` authenticates every later request as that user until
+`stop_acting_as` or the application is dropped. It never touches
+the database and issues no token. Production code that calls it
+has quietly authenticated everything. Call it only in tests.
+
 ### Rate-limit bearer routes in the app
 
-Sanctum has no routes of its own, so it cannot throttle
-authentication. Rate-limit bearer-guarded routes with the
-framework's throttle middleware, and monitor auth failures.
+Sanctum has no rate-limiting middleware. Rate-limit
+bearer-guarded routes with the framework's throttle middleware,
+and monitor auth failures. The csrf-cookie route is a web route,
+so the web group's throttle applies if the app sets one.
 
 ### Never log a token
 
@@ -764,6 +1072,10 @@ proportionate fix.
   read-heavy API, or on SQLite, turn it off to stop paying a
   database write per authentication.
 - Never log a token, and never print one with `{:?}`.
+- If you serve a first-party SPA, set `SANCTUM_STATEFUL_DOMAINS`
+  to the production domains explicitly (the app URL is not added
+  automatically), and put `EncryptCookies` before
+  `EnsureFrontendRequestsAreStateful` on API routes.
 
 ## Troubleshooting
 
@@ -807,6 +1119,30 @@ an expiry are never pruned.
 **A user lost their token.** The plaintext cannot be recovered.
 Revoke the lost token and create a new one.
 
+**A first-party SPA request gets a 401.** The guard never
+consulted the session. Check that the request carries a `Referer`
+or `Origin` matching a stateful domain: a missing header, or a
+domain not in `SANCTUM_STATEFUL_DOMAINS`, means the request is not
+from a frontend. Check that the session cookie is present. Check
+that `EncryptCookies` runs before
+`EnsureFrontendRequestsAreStateful` on the route: without it, the
+session cookie cannot be read and every request gets a fresh
+empty session. And check that the session is real: the SPA must
+have logged in through a web route, not an API route, before it
+can call the API.
+
+**A state-changing SPA request gets a 419.** The CSRF check
+failed. The request needs a token in `X-CSRF-TOKEN` or
+`X-XSRF-TOKEN`, or a `Sec-Fetch-Site: same-origin` header. The
+XSRF-TOKEN cookie comes from `GET /sanctum/csrf-cookie`; a
+`POST /login` before that call has no CSRF cookie yet. GET, HEAD,
+and OPTIONS requests do not need a token.
+
+**`GET /sanctum/csrf-cookie` is a 404.** The provider only
+registers the route when `routes` is on. Check `SANCTUM_ROUTES`.
+The prefix is `SANCTUM_PREFIX`, `sanctum` by default, so the path
+is `/sanctum/csrf-cookie` unless the app changed it.
+
 ## Reference
 
 ### `Sanctum` methods
@@ -815,25 +1151,40 @@ Revoke the lost token and create a new one.
 | --- | --- |
 | `Sanctum::new(config)` | Build the service from a `SanctumConfig`. The provider does this. |
 | `config()` | The service's configuration. |
-| `current_token_id()` | The current request's token id from the context, if the guard authenticated one. |
-| `current_token()` | The current request's token from the context, if the guard authenticated one. Re-checks expiry on every call. |
+| `current_token_id()` | The current request's token id from the context, if the guard authenticated one. `Some(0)` for a transient (SPA or `acting_as`) token. |
+| `current_token()` | The current request's token from the context, if the guard authenticated one. Re-checks expiry on every call. Rebuilds a transient token when the id is `0`. |
 | `create_token(user, name, abilities, expires_at)` | Create a token. Returns `NewAccessToken` with the row and the plaintext shown once. |
 | `find_token(plain_text_token)` | Find the token a plaintext token names, or `None` when unknown, wrong, or expired. |
-| `revoke(token)` | Revoke one token by deleting its row. |
+| `revoke(token)` | Revoke one token by deleting its row. A transient token is a no-op. |
 | `revoke_all_for(user)` | Revoke every token belonging to a user. Returns the count. |
 | `list_tokens_for(user)` | A user's tokens, oldest first. Rows carry only the stored hash. |
 | `revoke_for_user(user, token_id)` | Revoke one of a user's tokens by id. Returns whether a token was revoked. |
 | `revoke_all_for_type(type, id)` | Revoke every token stored under a type name and id. The escape hatch for orphaned tokens. |
-| `prune_expired()` | Delete every expired token. Returns the count. |
+| `prune_expired()` | Delete every token expired more than 24 hours ago. Returns the count. |
+| `prune_expired_older_than(hours)` | Delete every token expired more than `hours` ago. Returns the count. |
+| `acting_as(user, abilities)` | Authenticate tests as a user, with a transient token. Test-only. |
+| `stop_acting_as()` | Clear `acting_as`. Requests are guests again. |
+| `set_token_retrieval_callback(cb)` / `with_token_retrieval_callback(cb)` | Find the token somewhere other than the `Authorization` header. |
+| `set_token_authentication_callback(cb)` / `with_token_authentication_callback(cb)` | Decide whether a valid token authenticates. Cannot admit an invalid one. |
+| `from_frontend(request)` | Whether a request comes from a stateful (first-party) origin. |
+| `current_request_host(request)` | The request's host, as `from_frontend` sees it. |
+| `current_application_url_with_port()` | The app URL from config, with a port appended when it has none. |
 
 ### Guard and middleware
 
 | Item | What it does |
 | --- | --- |
-| `SanctumGuard::<User>::new()` | A `RequestGuard` for model users. Authenticates `Authorization: Bearer {id}|{secret}`. Strict about the user type. |
+| `SanctumGuard::<User>::new()` | A `RequestGuard` for model users. Tries `acting_as`, then a first-party session, then `Authorization: Bearer {id}|{secret}`. Strict about the user type. |
+| `EnsureFrontendRequestsAreStateful` | Middleware. Starts a session for requests from a stateful domain. Put `EncryptCookies` before it on API routes. |
 | `CheckAbilities::new([...])` | Middleware. Lets through only requests whose token grants every listed ability. Empty list denies. |
 | `CheckAbility::new([...])` | Middleware. Lets through only requests whose token grants at least one listed ability. Empty list denies. |
 | `Authenticated<User>` | Extractor. The signed-in user in a handler. |
+
+### Events
+
+| Item | What it does |
+| --- | --- |
+| `TokenAuthenticated` | Event fired on a successful bearer-token authentication. Carries the token row. Not fired for SPA or `acting_as`. |
 
 ### `PersonalAccessToken`
 
@@ -853,9 +1204,12 @@ Revoke the lost token and create a new one.
 | --- | --- |
 | `abilities_list()` | The token's abilities, parsed from JSON. Corrupt JSON logs a warning and yields none. |
 | `can(ability)` | Whether the token grants one ability. `*` grants everything. |
+| `cant(ability)` | The inverse of `can`. |
 | `can_all(&[String])` | Whether the token grants every listed ability. False for an empty list. |
 | `can_any(&[String])` | Whether the token grants at least one listed ability. |
 | `is_expired()` | Whether the token has expired. Tokens without an expiry never do. |
+| `is_transient()` | Whether the token is a transient (SPA or `acting_as`) token, id `0`. |
+| `transient(type, id, abilities)` | Build an in-memory transient token for a user type and id. |
 
 ### `NewAccessToken`
 
@@ -870,12 +1224,17 @@ Revoke the lost token and create a new one.
 | --- | --- | --- |
 | Token lifetime, in minutes (`0` = never expires) | `SANCTUM_EXPIRATION` | `0` |
 | Refresh `last_used_at` on each authentication | `SANCTUM_REFRESH_LAST_USED_AT` | `true` |
+| First-party origins for SPA auth, comma-separated | `SANCTUM_STATEFUL_DOMAINS` | `localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1` |
+| Prefix for new token secrets | `SANCTUM_TOKEN_PREFIX` | `` (empty) |
+| Register the `csrf-cookie` route | `SANCTUM_ROUTES` | `true` |
+| URL prefix for the `csrf-cookie` route | `SANCTUM_PREFIX` | `sanctum` |
 
 ### Command
 
 | Command | What it does |
 | --- | --- |
-| `laravel sanctum:prune-expired` | Delete every expired token. Prints how many were pruned. |
+| `laravel sanctum:prune-expired` | Delete every token expired more than 24 hours ago. Prints how many were pruned. |
+| `laravel sanctum:prune-expired --hours 48` | Delete every token expired more than 48 hours ago. `--hours 0` deletes every expired token. |
 
 ### Migrations
 

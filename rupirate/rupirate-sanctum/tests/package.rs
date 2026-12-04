@@ -111,7 +111,9 @@ async fn token_create_and_find(app: Application) {
         .unwrap();
     let (id, secret) = created.plain_text_token.split_once('|').unwrap();
     assert_eq!(id.parse::<i64>().unwrap(), created.token.id);
-    assert_eq!(secret.len(), 40, "the secret is 40 characters");
+    // 40 random characters plus an 8-character crc32b checksum.
+    assert_eq!(secret.len(), 48, "the secret is 40 random + 8 checksum");
+    assert!(secret.chars().all(|c| c.is_ascii_alphanumeric()));
     assert_eq!(created.token.name, "ci-deploy");
     assert_eq!(created.token.tokenable_id, user.id.to_string());
     assert!(created.token.can("read"));
@@ -263,7 +265,7 @@ async fn prune_expired_deletes_only_expired(app: Application) {
     app.command("sanctum:prune-expired")
         .await
         .assert_successful()
-        .assert_error_output_contains("Pruned 0 expired token(s).");
+        .assert_error_output_contains("Pruned 0 token(s) expired for more than 24 hour(s).");
 }
 
 #[laravel::test(app = create)]
@@ -341,4 +343,243 @@ async fn config_defaults(app: Application) {
     let config = app.config().section::<SanctumConfig>();
     assert_eq!(config.expiration_minutes, 0);
     assert!(config.refresh_last_used_at);
+    assert_eq!(
+        config.stateful_domains,
+        vec![
+            "localhost",
+            "localhost:3000",
+            "127.0.0.1",
+            "127.0.0.1:8000",
+            "::1"
+        ]
+    );
+    assert_eq!(config.token_prefix, "");
+    assert!(config.routes);
+    assert_eq!(config.prefix, "sanctum");
+}
+
+#[laravel::test(app = create)]
+async fn acting_as_authenticates_without_a_token(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("taylor@example.com").await;
+
+    sanctum.acting_as(&user, &["read"]);
+    app.get("/api/me")
+        .await
+        .assert_ok()
+        .assert_see("taylor@example.com");
+    // The transient token carries the given abilities.
+    app.get("/api/either")
+        .await
+        .assert_ok()
+        .assert_see("either ok");
+    app.get("/api/admin").await.assert_forbidden();
+
+    // After stopping, the requests are guests again.
+    sanctum.stop_acting_as();
+    app.get("/api/me").await.assert_unauthorized();
+}
+
+#[laravel::test(app = create)]
+async fn acting_as_with_wildcard_grants_everything(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("taylor@example.com").await;
+
+    sanctum.acting_as(&user, &["*"]);
+    app.get("/api/admin")
+        .await
+        .assert_ok()
+        .assert_see("admin ok");
+}
+
+#[laravel::test(app = create)]
+async fn token_prefix_is_prepended_and_checksummed(app: Application) {
+    use rupirate_sanctum::SanctumConfig;
+    let sanctum = Sanctum::new(SanctumConfig {
+        token_prefix: "sk_live_".to_owned(),
+        ..Default::default()
+    });
+    let user = make_user("taylor@example.com").await;
+    let created = sanctum
+        .create_token(&user, "api", &["read"], None)
+        .await
+        .unwrap();
+    let (_, secret) = created.plain_text_token.split_once('|').unwrap();
+    assert!(secret.starts_with("sk_live_"));
+    assert_eq!(secret.len(), "sk_live_".len() + 48);
+    // The prefixed token authenticates.
+    assert!(sanctum
+        .find_token(&created.plain_text_token)
+        .await
+        .unwrap()
+        .is_some());
+    let _ = app;
+}
+
+#[laravel::test(app = create)]
+async fn legacy_token_without_checksum_still_authenticates(app: Application) {
+    use sha2::{Digest, Sha256};
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("taylor@example.com").await;
+
+    // A token issued before 0.2.0: a 40-character secret with no
+    // prefix and no checksum. Only its hash is stored.
+    let secret = "k".repeat(40);
+    let digest = Sha256::digest(secret.as_bytes());
+    let hash: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let token = create!(rupirate_sanctum::PersonalAccessToken {
+        tokenable_type: std::any::type_name::<User>().to_owned(),
+        tokenable_id: user.id.to_string(),
+        name: "legacy".to_owned(),
+        token: hash,
+        abilities: "[\"read\"]".to_owned(),
+        last_used_at: None,
+        expires_at: None,
+    })
+    .await
+    .unwrap();
+    assert!(sanctum
+        .find_token(&format!("{}|{secret}", token.id))
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[laravel::test(app = create)]
+async fn token_cant_is_the_inverse_of_can(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("taylor@example.com").await;
+    let created = sanctum
+        .create_token(&user, "api", &["read"], None)
+        .await
+        .unwrap();
+    assert!(created.token.can("read"));
+    assert!(created.token.cant("write"));
+    assert!(!created.token.cant("read"));
+    assert!(!created.token.can("*"));
+}
+
+#[laravel::test(app = create)]
+async fn retrieval_callback_finds_a_token_elsewhere(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("taylor@example.com").await;
+    let created = sanctum
+        .create_token(&user, "api", &["read"], None)
+        .await
+        .unwrap();
+
+    // The token arrives in a custom header, not Authorization.
+    sanctum
+        .set_token_retrieval_callback(|request| request.header("x-api-token").map(str::to_owned));
+    app.get("/api/me")
+        .header("x-api-token", &created.plain_text_token)
+        .await
+        .assert_ok()
+        .assert_see("taylor@example.com");
+    // Without the custom header there is no token at all.
+    app.get("/api/me").await.assert_unauthorized();
+}
+
+#[laravel::test(app = create)]
+async fn authentication_callback_can_refuse_a_valid_token(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("taylor@example.com").await;
+    let good = sanctum
+        .create_token(&user, "good", &["read"], None)
+        .await
+        .unwrap();
+    let bad = sanctum
+        .create_token(&user, "bad", &["read"], None)
+        .await
+        .unwrap();
+
+    // Refuse the token named "bad", allow everything else.
+    sanctum.set_token_authentication_callback(|token, valid| valid && token.name != "bad");
+    app.get("/api/me")
+        .header("authorization", format!("Bearer {}", good.plain_text_token))
+        .await
+        .assert_ok();
+    app.get("/api/me")
+        .header("authorization", format!("Bearer {}", bad.plain_text_token))
+        .await
+        .assert_unauthorized();
+}
+
+#[laravel::test(app = create)]
+async fn bearer_auth_fires_token_authenticated_event(app: Application) {
+    use laravel::event;
+    use rupirate_sanctum::TokenAuthenticated;
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("taylor@example.com").await;
+    let created = sanctum
+        .create_token(&user, "api", &["read"], None)
+        .await
+        .unwrap();
+
+    let events = event::fake();
+    app.get("/api/me")
+        .header(
+            "authorization",
+            format!("Bearer {}", created.plain_text_token),
+        )
+        .await
+        .assert_ok();
+    events
+        .assert_dispatched_where::<TokenAuthenticated>(|event| event.token.id == created.token.id);
+
+    // A guest request fires no event.
+    let events = event::fake();
+    app.get("/api/me").await.assert_unauthorized();
+    events.assert_not_dispatched::<TokenAuthenticated>();
+}
+
+#[laravel::test(app = create)]
+async fn prune_expired_older_than_respects_hours(app: Application) {
+    let sanctum = app.resolve::<Sanctum>().await;
+    let user = make_user("taylor@example.com").await;
+    let recent = sanctum
+        .create_token(
+            &user,
+            "recent",
+            &["read"],
+            Some(Timestamp::now() - 1i64.hours()),
+        )
+        .await
+        .unwrap();
+    let old = sanctum
+        .create_token(
+            &user,
+            "old",
+            &["read"],
+            Some(Timestamp::now() - 30i64.hours()),
+        )
+        .await
+        .unwrap();
+
+    // Only the token expired more than 24 hours ago is pruned.
+    // The recent token is expired (so find_token rejects it) but
+    // still in the database.
+    assert_eq!(sanctum.prune_expired_older_than(24).await.unwrap(), 1);
+    assert!(sanctum
+        .find_token(&old.plain_text_token)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(rupirate_sanctum::PersonalAccessToken::find(recent.token.id)
+        .await
+        .unwrap()
+        .is_some());
+
+    // `--hours 0` prunes every expired token.
+    assert_eq!(sanctum.prune_expired_older_than(0).await.unwrap(), 1);
+    assert!(rupirate_sanctum::PersonalAccessToken::find(recent.token.id)
+        .await
+        .unwrap()
+        .is_none());
+
+    // The command accepts --hours too.
+    app.command("sanctum:prune-expired --hours 0")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Pruned 0 token(s) expired for more than 0 hour(s).");
 }

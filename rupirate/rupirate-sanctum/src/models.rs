@@ -62,6 +62,12 @@ impl PersonalAccessToken {
             .any(|granted| granted == "*" || granted == ability)
     }
 
+    /// Whether the token does NOT grant `ability` — the inverse of
+    /// [`can`](Self::can), upstream Laravel's `tokenCant`.
+    pub fn cant(&self, ability: &str) -> bool {
+        !self.can(ability)
+    }
+
     /// Whether the token grants every ability in `abilities`. An empty
     /// list grants nothing: a gate with no requirements is a gate that
     /// is always closed, never always open.
@@ -79,6 +85,42 @@ impl PersonalAccessToken {
         match self.expires_at {
             Some(expires_at) => expires_at <= Timestamp::now(),
             None => false,
+        }
+    }
+
+    /// Whether this is a transient token: an in-memory token the
+    /// guard builds for a session-authenticated (SPA) request or for
+    /// `Sanctum::acting_as` in tests. A transient token has id `0`
+    /// (database ids start at 1), no stored hash, and no expiry, and
+    /// it is never written to the database. Use it to tell a
+    /// session-authenticated request apart from a bearer-token one.
+    pub fn is_transient(&self) -> bool {
+        self.id == 0
+    }
+
+    /// Build a transient token for a user: an in-memory
+    /// `PersonalAccessToken` that is never stored. `abilities` is
+    /// usually `["*"]` (a session-authenticated request may do
+    /// anything the user may do), or the abilities a test passed to
+    /// `Sanctum::acting_as`. The token's `token` field is empty —
+    /// there is no secret to hash, because there is no bearer token
+    /// to check. The `__connection` field is the framework's
+    /// internal connection marker (default = the default
+    /// connection); a transient token is never written, so it
+    /// stays unset.
+    pub fn transient(tokenable_type: &str, tokenable_id: &str, abilities: &[String]) -> Self {
+        Self {
+            id: 0,
+            tokenable_type: tokenable_type.to_owned(),
+            tokenable_id: tokenable_id.to_owned(),
+            name: "transient".to_owned(),
+            token: String::new(),
+            abilities: serde_json::to_string(abilities).unwrap_or_else(|_| "[]".to_owned()),
+            last_used_at: None,
+            expires_at: None,
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
+            __connection: Default::default(),
         }
     }
 }
