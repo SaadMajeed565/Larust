@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 — 2026-12-04
+
+- README: the DOCUMENTATION.md links now point at the absolute GitHub URL, so they resolve on crates.io as well as on GitHub. The install note now says the crate is on crates.io.
+
 ## Unreleased — external-review fixes (2026-12-03)
 
 Fixes from an external review of the passport crate: protocol

@@ -15,7 +15,7 @@ Add the crate to your app:
 rupirate-passport = { path = "../rupirate/rupirate-passport" }
 ```
 
-> **On crates.io.** Install with `rupirate-passport = "0.1.0"`, or from a local checkout of <https://github.com/SaadMajeed565/Larust> with the path dependency above. The path is relative to your app's `Cargo.toml`. A brand rename is still planned, so the crate name may change in a future release. Version, edition, and license are set in this crate's `Cargo.toml`, so it publishes standalone with `cargo publish`.
+> **On crates.io.** Install with `rupirate-passport = "0.1.1"`, or from a local checkout of <https://github.com/SaadMajeed565/Larust> with the path dependency above. The path is relative to your app's `Cargo.toml`. A brand rename is still planned, so the crate name may change in a future release. Version, edition, and license are set in this crate's `Cargo.toml`, so it publishes standalone with `cargo publish`.
 
 Register the provider:
 
