@@ -39,6 +39,25 @@ async fn dpop_unauthorized_with_nonce(passport: &Passport, message: &str) -> Res
     response
 }
 
+/// A 401 for a missing or invalid bearer token (RFC 6750 §3): the
+/// `WWW-Authenticate` header carries the `invalid_token` error, so
+/// the client knows the token was the problem — a bare 401 leaves
+/// it guessing which scheme to use.
+fn bearer_unauthorized(error_description: &str) -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({
+            "error": "invalid_token",
+            "error_description": error_description,
+        })),
+    )
+        .into_response()
+        .with_header(
+            "www-authenticate",
+            format!("Bearer error=\"invalid_token\", error_description=\"{error_description}\""),
+        )
+}
+
 /// Require a valid Passport bearer token. The validated
 /// [`AccessToken`] is left in the request extensions, so handlers read
 /// it with `request.extension::<AccessToken>()`.
@@ -55,13 +74,17 @@ pub async fn authenticate_with_passport(
     next: Next,
 ) -> laravel::Result<Response> {
     let Some(bearer) = request.bearer_token() else {
-        laravel::abort!(401);
+        return Ok(bearer_unauthorized("a bearer token is required"));
     };
     let Some(token) = passport.validate_token(bearer).await? else {
-        laravel::abort!(401);
+        return Ok(bearer_unauthorized(
+            "the token is unknown, revoked, or expired",
+        ));
     };
     if token.dpop_jkt.is_some() {
-        laravel::abort!(401);
+        return Ok(bearer_unauthorized(
+            "the token is DPoP-bound; present it with a DPoP proof",
+        ));
     }
     request.extensions_mut().insert(token);
     Ok(next.run(request).await)
@@ -138,7 +161,7 @@ pub async fn require_passport_dpop(
         .await
     {
         Ok(proof) => proof,
-        Err(error) => return Ok(dpop_unauthorized_with_nonce(&passport, &error).await),
+        Err(error) => return Ok(dpop_unauthorized_with_nonce(&passport, &error.to_string()).await),
     };
     request.extensions_mut().insert(access);
     Ok(next.run(request).await)
@@ -153,11 +176,13 @@ pub async fn require_passport_dpop(
 /// // Attach `authenticate_with_passport`, then
 /// // `require_passport_scope("notes.read")`, to the route; the handler
 /// // reads the validated token from the request extensions.
-/// pub async fn notes(request: Request) -> String {
-///     let token = request.extension::<AccessToken>().unwrap();
+/// pub async fn notes(request: Request) -> laravel::Result<String> {
+///     let Some(token) = request.extension::<AccessToken>() else {
+///         laravel::abort!(401);
+///     };
 ///     match token.user_id {
-///         Some(user_id) => format!("user {user_id}"),
-///         None => "client token".to_string(),
+///         Some(user_id) => Ok(format!("user {user_id}")),
+///         None => Ok("client token".to_string()),
 ///     }
 /// }
 /// ```

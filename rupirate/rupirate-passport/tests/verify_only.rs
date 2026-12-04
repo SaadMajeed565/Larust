@@ -159,3 +159,42 @@ fn introspection_client_reads_active_and_inactive() {
     assert!(!result.active);
     handle.join().unwrap();
 }
+
+/// Fix R: when an issuer is configured, a token with NO `iss` claim
+/// fails verification instead of slipping past the issuer check.
+/// (Decoded as a plain value: the typed access-token claims require
+/// `iss` at deserialization, which would mask the validation fix.)
+#[test]
+fn verifier_rejects_a_token_with_no_issuer_when_one_is_configured() {
+    let (private_pem, jwks) = test_key_and_jwks();
+    let verifier = JwtVerifier::from_jwks_json(&jwks)
+        .unwrap()
+        .with_issuer("https://auth.example.com");
+    let claims = json!({
+        "sub": "7",
+        "client_id": "42",
+        "scope": "read",
+        "exp": now_secs() + 3600,
+        "iat": now_secs(),
+        "jti": "test-jti-1",
+    });
+    let token = sign_access_token(&private_pem, claims);
+    assert!(verifier.verify::<serde_json::Value>(&token).is_err());
+}
+
+/// Fix R: when an audience is configured, a token with NO `aud`
+/// claim fails verification instead of slipping past the audience
+/// check. (Decoded as a plain value, like the issuer test above.)
+#[test]
+fn verifier_rejects_a_token_with_no_audience_when_one_is_configured() {
+    let (private_pem, jwks) = test_key_and_jwks();
+    let verifier = JwtVerifier::from_jwks_json(&jwks)
+        .unwrap()
+        .with_issuer("https://auth.example.com")
+        .with_audience("api.example");
+    let token = sign_access_token(
+        &private_pem,
+        access_claims("https://auth.example.com", 3600),
+    );
+    assert!(verifier.verify::<serde_json::Value>(&token).is_err());
+}

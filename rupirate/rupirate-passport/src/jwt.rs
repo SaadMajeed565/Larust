@@ -129,8 +129,7 @@ pub(crate) fn parse_additional_public_keys(value: &str) -> Vec<JwtKeys> {
         return Vec::new();
     }
     let mut pems: Vec<String> = Vec::new();
-    if let Some(array) = trimmed.strip_prefix('[') {
-        let _ = array;
+    if trimmed.starts_with('[') {
         if let Ok(parsed) = serde_json::from_str::<Vec<String>>(trimmed) {
             pems = parsed;
         } else {
@@ -218,8 +217,10 @@ pub(crate) fn sign_jwt<T: Serialize>(keys: &JwtKeys, claims: &T) -> Result<Strin
 /// `issuer` is given. Returns the decoded claims. The caller checks
 /// `aud` (and `sub`) itself — the expected audience depends on the
 /// flow (the client id for an ID token, anything for a DPoP proof).
-/// `iss` is checked when the token carries one; a token with no `iss`
-/// (a DPoP proof) passes the issuer check.
+/// When `issuer` is given, `iss` is required: `jsonwebtoken` only
+/// checks `iss` when the token carries one, so a token with no `iss`
+/// would otherwise pass. Callers that verify tokens without an
+/// issuer (DPoP proofs) pass `None` and check nothing here.
 pub(crate) fn verify_jwt<T: DeserializeOwned>(
     keys: &JwtKeys,
     token: &str,
@@ -232,6 +233,7 @@ pub(crate) fn verify_jwt<T: DeserializeOwned>(
     validation.validate_aud = false;
     if let Some(issuer) = issuer {
         validation.set_issuer(&[issuer]);
+        validation.required_spec_claims.insert("iss".to_owned());
     }
     jsonwebtoken::decode::<T>(token, &decoding, &validation)
         .map(|data| data.claims)

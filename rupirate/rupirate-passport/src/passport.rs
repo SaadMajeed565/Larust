@@ -45,6 +45,10 @@ const MAX_NAME_LEN: usize = 200;
 const MAX_REDIRECT_URI_LEN: usize = 2048;
 /// The longest single scope.
 const MAX_SCOPE_LEN: usize = 64;
+/// The longest free-text field a CIBA request stores (`login_hint`,
+/// `binding_message`, `user_code`, `client_notification_token`):
+/// unbounded input must not be stored.
+const MAX_CIBA_FIELD_LEN: usize = 512;
 /// The device flow's poll interval, in seconds (RFC 8628 §3.2):
 /// a device must wait this long between polls.
 const DEVICE_POLL_INTERVAL_SECONDS: i64 = 5;
@@ -102,13 +106,17 @@ fn generate_user_code() -> Result<String, PassportError> {
 /// Seconds since the Unix epoch, right now.
 ///
 /// Returns 0 on a pre-epoch clock (A-L3). That is fail-closed — every
-/// token reads as expired — but silent; a clock before 1970 is an
-/// operator error, and there is no later check that would catch it.
+/// token reads as expired — and loud: a clock before 1970 is an
+/// operator error, and there is no later check that would catch it,
+/// so the warning is logged here.
 pub(crate) fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or(0)
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(duration) => duration.as_secs() as i64,
+        Err(_) => {
+            log::warn!("passport: the system clock is before the Unix epoch; treating now as 0");
+            0
+        }
+    }
 }
 
 /// The SHA-256 of a token, hex-encoded — what is stored and looked up.
@@ -216,9 +224,10 @@ fn random_token(length: usize) -> Result<String, PassportError> {
 /// overflowing (A-L2): an absurd config value clamps to the far future
 /// instead of wrapping negative and issuing instantly-expired (or
 /// never-expiring) tokens. Returns `(expires_in_seconds, expires_at_unix)`.
+/// Lifetimes are not range-validated anywhere, so an extreme per-client
+/// lifetime saturates here to an effectively non-expiring token.
 /// `pub(crate)` so the unit tests in `src/tests.rs` can exercise the
-/// saturation directly (an absurd lifetime is not reachable through the
-/// public API, which validates its inputs first).
+/// saturation directly.
 pub(crate) fn expiry_unix(now: i64, minutes: u64) -> (u64, i64) {
     let seconds = minutes.saturating_mul(60).min(i64::MAX as u64);
     (seconds, now.saturating_add(seconds as i64))
@@ -610,7 +619,8 @@ pub struct AuditEvent {
     /// Unix seconds when the event happened.
     pub occurred_at: i64,
     /// The event name, e.g. `token_issued`, `token_revoked`,
-    /// `refresh_reuse_detected`, `consent_granted`.
+    /// `refresh_reuse_detected`, `consent_granted`, `client_revoked`,
+    /// `family_revoked`, `user_tokens_revoked`.
     pub event: String,
     /// The client involved, when the event has one.
     pub client_id: Option<i64>,
@@ -1605,6 +1615,11 @@ impl Passport {
     pub fn add_signing_key(&self, private_pem: &str) -> Result<String, PassportError> {
         let keys = crate::jwt::load_keypair(private_pem, "")?;
         let kid = keys.kid.clone();
+        // Initialize the store from config first: it starts empty and
+        // is only populated on first JWT use, so adding a key before
+        // any token is minted would otherwise drop the configured key
+        // from the store (and the JWKS).
+        self.jwt_all_keys()?;
         let mut guard = self
             .jwt_keys
             .write()
@@ -1634,6 +1649,10 @@ impl Passport {
     /// real by removing its public PEM from
     /// `PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM` and restarting.
     pub fn retire_signing_key(&self, kid: &str) -> Result<bool, PassportError> {
+        // Initialize the store from config first (see
+        // `add_signing_key`): retiring before any JWT use must see
+        // the configured key, not an empty store.
+        self.jwt_all_keys()?;
         let mut guard = self
             .jwt_keys
             .write()
@@ -2268,6 +2287,14 @@ impl Passport {
         )
         .update()
         .await?;
+        self.record_audit(
+            "client_revoked",
+            Some(id),
+            None,
+            None,
+            serde_json::json!({}),
+        )
+        .await;
         log::info!("passport: revoked client {id} and its tokens");
         Ok(())
     }
@@ -2286,6 +2313,14 @@ impl Passport {
             .filter(db::col("family_id").eq(family_id))
             .update(db::values! { revoked: true, revoked_at: now })
             .await?;
+        self.record_audit(
+            "family_revoked",
+            None,
+            None,
+            None,
+            serde_json::json!({"family_id": family_id}),
+        )
+        .await;
         log::warn!("passport: revoked token family {family_id} ({revoked} rows)");
         Ok(revoked)
     }
@@ -2305,6 +2340,14 @@ impl Passport {
         )
         .update()
         .await?;
+        self.record_audit(
+            "user_tokens_revoked",
+            None,
+            Some(user_id),
+            None,
+            serde_json::json!({}),
+        )
+        .await;
         log::warn!("passport: revoked all tokens for user {user_id} ({revoked} rows)");
         Ok(revoked)
     }
@@ -2425,7 +2468,8 @@ impl Passport {
     /// exchanges cannot both succeed.
     /// The authorization-code grant (RFC 6749 §4.1.3): exchange a
     /// code for a token pair. Without a DPoP proof this is the
-    /// ordinary bearer flow.
+    /// ordinary bearer flow. The caller must have authenticated the
+    /// client first: a revoked client is rejected with `InvalidClient`.
     pub async fn exchange_code(
         &self,
         code: &str,
@@ -2442,6 +2486,8 @@ impl Passport {
     /// is bound to the proof's key (`cnf.jkt`) and the response says
     /// `token_type: DPoP`. The proof must already be validated (see
     /// [`Passport::validate_dpop_proof`]); this method only binds.
+    /// The caller must have authenticated the client first: a revoked
+    /// client is rejected with `InvalidClient`.
     pub async fn exchange_code_with_dpop(
         &self,
         code: &str,
@@ -2450,6 +2496,9 @@ impl Passport {
         code_verifier: Option<&str>,
         dpop: Option<&DpopProof>,
     ) -> Result<TokenPair, PassportError> {
+        if client.revoked {
+            return Err(PassportError::InvalidClient);
+        }
         if code.len() > MAX_CREDENTIAL_LEN {
             return Err(PassportError::InvalidGrant(
                 "the authorization code is unknown".into(),
@@ -2476,7 +2525,14 @@ impl Passport {
             // compromise (RFC 6749 section 4.1.2): revoke the family
             // the code minted and record it, whoever presents it.
             if let Some(family_id) = row.family_id.as_deref() {
-                let _ = self.revoke_family(family_id).await;
+                if let Err(error) = self.revoke_family(family_id).await {
+                    // The replay is still refused — but a failed
+                    // revocation must not pass silently, or the
+                    // family stays live after a detected replay.
+                    log::error!(
+                        "passport: could not revoke family {family_id} after an authorization-code replay: {error}"
+                    );
+                }
                 self.record_audit(
                     "auth_code_replay_detected",
                     Some(client.id),
@@ -2560,6 +2616,28 @@ impl Passport {
         let code_details = row.authorization_details.clone();
         let code_resource = row.resource.clone();
         let code_acr = row.acr.clone();
+        // Mint the ID token BEFORE the transaction commits: signing
+        // can fail (a bad `jwt_private_key_pem`), and a pair
+        // committed before the mint fails is orphaned — the caller
+        // gets an error and never sees the tokens, and a retry hits
+        // the replay path and revokes the family. Minting is a pure
+        // function of values known here, so a failed mint leaves
+        // nothing stored and the code usable.
+        let lifetime_minutes = client
+            .access_token_minutes
+            .unwrap_or(self.access_token_minutes);
+        let (expires_in, _) = expiry_unix(now_unix(), lifetime_minutes);
+        let id_token = self
+            .mint_id_token(
+                user_id,
+                client,
+                &scopes,
+                expires_in,
+                code_nonce.as_deref(),
+                code_auth_time,
+                code_acr.as_deref(),
+            )
+            .await?;
         let pair = db::transaction(async |tx| {
             // The claim also writes the family back to the code row
             // in the same conditional update, so the claim and the
@@ -2609,7 +2687,11 @@ impl Passport {
                 .map_err(|error| PassportError::Storage(error.to_string()))?;
             if let Some(row) = row {
                 if let Some(family_id) = row.family_id.as_deref() {
-                    let _ = self.revoke_family(family_id).await;
+                    if let Err(error) = self.revoke_family(family_id).await {
+                        log::error!(
+                            "passport: could not revoke family {family_id} after an authorization-code replay: {error}"
+                        );
+                    }
                     self.record_audit(
                         "auth_code_replay_detected",
                         Some(client.id),
@@ -2624,19 +2706,9 @@ impl Passport {
                 "the authorization code was already used".into(),
             ));
         };
-        // An OIDC grant also gets an ID token, minted after the
-        // transaction (signing needs no database).
-        pair.id_token = self
-            .mint_id_token(
-                user_id,
-                client,
-                &scopes,
-                pair.expires_in,
-                code_nonce.as_deref(),
-                code_auth_time,
-                code_acr.as_deref(),
-            )
-            .await?;
+        // The ID token was minted before the transaction (see above),
+        // so a signing failure could not orphan this pair.
+        pair.id_token = id_token;
         log::info!(
             "passport: issued token pair for client {} user {} (family {family_id})",
             client.id,
@@ -2885,7 +2957,8 @@ impl Passport {
     /// a client with no secret cannot mint a token in its own name.
     /// The client-credentials grant (RFC 6749 §4.4): a token pair
     /// for the client itself. Without a DPoP proof this is the
-    /// ordinary bearer flow.
+    /// ordinary bearer flow. The caller must have authenticated the
+    /// client first: a revoked client is rejected with `InvalidClient`.
     pub async fn client_credentials(
         &self,
         client: &Client,
@@ -2898,7 +2971,9 @@ impl Passport {
     /// The client-credentials grant with an optional DPoP proof
     /// (RFC 9449 §5): when `dpop` is given, the issued access token
     /// is bound to the proof's key. The proof must already be
-    /// validated (see [`Passport::validate_dpop_proof`]).
+    /// validated (see [`Passport::validate_dpop_proof`]). The caller
+    /// must have authenticated the client first: a revoked client is
+    /// rejected with `InvalidClient`.
     pub async fn client_credentials_with_dpop(
         &self,
         client: &Client,
@@ -2911,7 +2986,8 @@ impl Passport {
 
     /// The client-credentials grant with an optional DPoP proof and
     /// optional rich authorization details / resource indicators
-    /// (RFC 9396 / RFC 8707).
+    /// (RFC 9396 / RFC 8707). The caller must have authenticated the
+    /// client first: a revoked client is rejected with `InvalidClient`.
     pub async fn client_credentials_with_dpop_and_details(
         &self,
         client: &Client,
@@ -2920,6 +2996,9 @@ impl Passport {
         authorization_details: Option<&str>,
         resource: Option<&str>,
     ) -> Result<TokenPair, PassportError> {
+        if client.revoked {
+            return Err(PassportError::InvalidClient);
+        }
         if !client.is_confidential() {
             return Err(PassportError::UnauthorizedClient(
                 "public clients cannot use the client_credentials grant".into(),
@@ -3122,12 +3201,17 @@ impl Passport {
     /// page, and the verification URI. Both codes are shown once —
     /// only their hashes are stored. The device code expires after
     /// `device_code_minutes`; the device must wait `interval`
-    /// (5 seconds) between polls.
+    /// (5 seconds) between polls. The caller must have authenticated
+    /// the client first: a revoked client is rejected with
+    /// `InvalidClient`.
     pub async fn request_device_code(
         &self,
         client: &Client,
         scopes: &[String],
     ) -> Result<DeviceCodeResponse, PassportError> {
+        if client.revoked {
+            return Err(PassportError::InvalidClient);
+        }
         self.validate_scopes_for_client(client, scopes)?;
         let device_code = random_token(40)?;
         let user_code = generate_user_code()?;
@@ -3235,7 +3319,8 @@ impl Passport {
     /// once approved. The approved device code is consumed
     /// atomically — the pair is issued only if this poll is the one
     /// that claims the code, so two concurrent polls cannot mint
-    /// two pairs.
+    /// two pairs. The caller must have authenticated the client
+    /// first: a revoked client is rejected with `InvalidClient`.
     pub async fn poll_device_code(
         &self,
         device_code: &str,
@@ -3247,7 +3332,9 @@ impl Passport {
 
     /// The device authorization grant, with optional rich
     /// authorization details / resource indicators (RFC 9396 /
-    /// RFC 8707) for the issued pair.
+    /// RFC 8707) for the issued pair. The caller must have
+    /// authenticated the client first: a revoked client is rejected
+    /// with `InvalidClient`.
     pub async fn poll_device_code_with_options(
         &self,
         device_code: &str,
@@ -3255,6 +3342,9 @@ impl Passport {
         authorization_details: Option<&str>,
         resource: Option<&str>,
     ) -> Result<TokenPair, PassportError> {
+        if client.revoked {
+            return Err(PassportError::InvalidClient);
+        }
         if device_code.len() > MAX_CREDENTIAL_LEN {
             return Err(PassportError::InvalidGrant(
                 "the device code is unknown".into(),
@@ -3293,8 +3383,32 @@ impl Passport {
                 // only while it is still approved.
                 let scopes: Vec<String> = serde_json::from_str(&row.scopes).unwrap_or_default();
                 let user_id = row.user_id;
+                // A deleted or suspended user cannot collect the
+                // pair: the approval was for a user who is valid no
+                // longer. The code stays approved (not consumed), so
+                // a later poll succeeds if the user is valid again.
+                if let Some(user_id) = user_id {
+                    if !self.user_valid(user_id).await {
+                        return Err(PassportError::InvalidGrant(
+                            "the user is no longer valid (deleted or suspended)".into(),
+                        ));
+                    }
+                }
                 let family_id = random_token(40)?;
                 let device_id = row.id.clone();
+                // Mint the ID token before the transaction commits
+                // (see `exchange_code`): a signing failure must not
+                // orphan a pair the device never sees.
+                let id_token = if let Some(user_id) = user_id {
+                    let lifetime_minutes = client
+                        .access_token_minutes
+                        .unwrap_or(self.access_token_minutes);
+                    let (expires_in, _) = expiry_unix(now_unix(), lifetime_minutes);
+                    self.mint_id_token(user_id, client, &scopes, expires_in, None, None, None)
+                        .await?
+                } else {
+                    None
+                };
                 let pair = db::transaction(async |tx| {
                     let deleted = laravel::db::query!(
                         tx,
@@ -3330,7 +3444,18 @@ impl Passport {
                 .await
                 .map_err(|error| PassportError::Storage(error.to_string()))?;
                 return match pair {
-                    Some(pair) => Ok(pair),
+                    Some(mut pair) => {
+                        pair.id_token = id_token;
+                        self.record_audit(
+                            "token_issued",
+                            Some(client.id),
+                            user_id,
+                            None,
+                            serde_json::json!({"grant": "device_code", "family_id": family_id}),
+                        )
+                        .await;
+                        Ok(pair)
+                    }
                     None => Err(PassportError::InvalidGrant(
                         "the device code was already used".into(),
                     )),
@@ -3370,13 +3495,17 @@ impl Passport {
     /// (the client's allowed list), and the PKCE rules — so a bad
     /// request fails here, before the user is involved. The URI is
     /// single-use and expires after `par_request_seconds`; only its
-    /// hash is stored.
+    /// hash is stored. The caller must have authenticated the client
+    /// first: a revoked client is rejected with `InvalidClient`.
     pub async fn push_authorization_request(
         &self,
         client: &Client,
         response_type: Option<&str>,
         params: ParParams,
     ) -> Result<ParResponse, PassportError> {
+        if client.revoked {
+            return Err(PassportError::InvalidClient);
+        }
         if response_type != Some("code") {
             return Err(PassportError::UnsupportedResponseType(
                 "response_type must be code".into(),
@@ -3508,7 +3637,9 @@ impl Passport {
     /// whole family.
     /// The refresh-token grant (RFC 6749 §6): rotate the refresh
     /// token and issue a fresh pair in the same family. Without a
-    /// DPoP proof this is the ordinary bearer flow.
+    /// DPoP proof this is the ordinary bearer flow. The caller must
+    /// have authenticated the client first: a revoked client is
+    /// rejected with `InvalidClient`.
     pub async fn refresh(
         &self,
         refresh_token: &str,
@@ -3524,7 +3655,9 @@ impl Passport {
     /// `invalid_dpop_proof`. When a proof is given for an unbound
     /// token, the fresh pair is bound to the proof's key. The proof
     /// must already be validated (see
-    /// [`Passport::validate_dpop_proof`]).
+    /// [`Passport::validate_dpop_proof`]). The caller must have
+    /// authenticated the client first: a revoked client is rejected
+    /// with `InvalidClient`.
     pub async fn refresh_with_dpop(
         &self,
         refresh_token: &str,
@@ -3539,7 +3672,9 @@ impl Passport {
     /// optional rich authorization details / resource indicators
     /// (RFC 9396 / RFC 8707): when given, the details and resource
     /// replace the ones the rotated token carried; when absent, the
-    /// rotated token's values carry over.
+    /// rotated token's values carry over. The caller must have
+    /// authenticated the client first: a revoked client is rejected
+    /// with `InvalidClient`.
     pub async fn refresh_with_dpop_and_details(
         &self,
         refresh_token: &str,
@@ -3548,6 +3683,9 @@ impl Passport {
         authorization_details: Option<&str>,
         resource: Option<&str>,
     ) -> Result<TokenPair, PassportError> {
+        if client.revoked {
+            return Err(PassportError::InvalidClient);
+        }
         if let Some(details) = authorization_details {
             Self::validate_authorization_details(details)?;
         }
@@ -3733,6 +3871,27 @@ impl Passport {
         let token_acr = access.acr.clone();
         let token_amr = access.amr.clone();
         let now = now_unix();
+        // Mint the ID token BEFORE the transaction commits (see
+        // `exchange_code`): a signing failure must not burn the old
+        // refresh token while the new pair is lost.
+        let id_token = if let Some(user_id) = user_id {
+            let lifetime_minutes = client
+                .access_token_minutes
+                .unwrap_or(self.access_token_minutes);
+            let (expires_in, _) = expiry_unix(now, lifetime_minutes);
+            self.mint_id_token(
+                user_id,
+                client,
+                &scopes,
+                expires_in,
+                token_nonce.as_deref(),
+                token_auth_time,
+                token_acr.as_deref(),
+            )
+            .await?
+        } else {
+            None
+        };
         let pair = db::transaction(async |tx| {
             let claimed = laravel::db::query!(
                 tx,
@@ -3803,21 +3962,10 @@ impl Passport {
                 "the refresh token was already used".into(),
             ));
         };
-        // An OIDC grant's rotation mints a fresh ID token with the
+        // The ID token was minted before the transaction (see
+        // above): an OIDC rotation mints a fresh ID token with the
         // original nonce and auth time.
-        if let Some(user_id) = user_id {
-            pair.id_token = self
-                .mint_id_token(
-                    user_id,
-                    client,
-                    &scopes,
-                    pair.expires_in,
-                    token_nonce.as_deref(),
-                    token_auth_time,
-                    token_acr.as_deref(),
-                )
-                .await?;
-        }
+        pair.id_token = id_token;
         self.record_audit(
             "token_refreshed",
             Some(client.id),
@@ -3932,6 +4080,10 @@ impl Passport {
             return Ok(false);
         };
         let now = now_unix();
+        let access = db::table("oauth_access_tokens")
+            .filter(db::col("id").eq(row.access_token_id.clone()))
+            .first::<AccessTokenRow>()
+            .await?;
         db::table("oauth_refresh_tokens")
             .filter(db::col("id").eq(row.id.clone()))
             .update(db::values! { revoked: true, revoked_at: now })
@@ -3940,6 +4092,18 @@ impl Passport {
             .filter(db::col("id").eq(row.access_token_id.clone()))
             .update(db::values! { revoked: true })
             .await?;
+        let (client_id, user_id) = match access {
+            Some(access) => (Some(access.client_id), access.user_id),
+            None => (None, None),
+        };
+        self.record_audit(
+            "token_revoked",
+            client_id,
+            user_id,
+            None,
+            serde_json::json!({}),
+        )
+        .await;
         log::info!("passport: revoked a refresh token and its access token");
         Ok(true)
     }
@@ -4118,11 +4282,14 @@ impl Passport {
     }
 
     /// The audit events matching `filter`, newest first, at most
-    /// `limit` rows.
-    pub async fn list_audit_events(
+    /// `limit` rows, skipping `offset` rows (page 2 of the admin
+    /// API). The SQL limit covers `limit + offset`, so the skipped
+    /// rows are still read, just not returned.
+    pub async fn list_audit_events_paged(
         &self,
         filter: AuditFilter,
         limit: u64,
+        offset: u64,
     ) -> laravel::Result<Vec<AuditEvent>> {
         let mut query = db::table("oauth_audit_log").order_by(db::col("id").desc());
         if let Some(event) = filter.event.as_deref() {
@@ -4137,13 +4304,16 @@ impl Passport {
         // `u64::MAX` means "no limit" (used by `admin_stats` for
         // its 24-hour counts): SQLite rejects that value as a LIMIT,
         // so skip the clause instead of binding it.
-        let rows = if limit == u64::MAX {
+        let fetch = limit.saturating_add(offset);
+        let rows = if fetch == u64::MAX {
             query.get::<AuditLogRow>().await?
         } else {
-            query.limit(limit).get::<AuditLogRow>().await?
+            query.limit(fetch).get::<AuditLogRow>().await?
         };
         Ok(rows
             .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
             .map(|row| AuditEvent {
                 id: row.id,
                 occurred_at: row.occurred_at,
@@ -4159,6 +4329,16 @@ impl Passport {
             .collect())
     }
 
+    /// The audit events matching `filter`, newest first, at most
+    /// `limit` rows.
+    pub async fn list_audit_events(
+        &self,
+        filter: AuditFilter,
+        limit: u64,
+    ) -> laravel::Result<Vec<AuditEvent>> {
+        self.list_audit_events_paged(filter, limit, 0).await
+    }
+
     // -- token exchange (RFC 8693, step 2) -----------------------------
 
     /// The token exchange grant (RFC 8693 §2.1): swap a live access
@@ -4169,7 +4349,8 @@ impl Passport {
     /// `unsupported_token_type`. A DPoP-bound subject token requires
     /// a DPoP proof for the same key. The actor chain is recorded in
     /// the JWT `act` claim (when the access token is a JWT) and in
-    /// introspection.
+    /// introspection. The caller must have authenticated the client
+    /// first: a revoked client is rejected with `InvalidClient`.
     // The nine parameters are the grant's inputs; bundling them
     // would only rename the call sites, so the lint is allowed here.
     #[allow(clippy::too_many_arguments)]
@@ -4185,6 +4366,9 @@ impl Passport {
         client: &Client,
         dpop: Option<&DpopProof>,
     ) -> Result<TokenPair, PassportError> {
+        if client.revoked {
+            return Err(PassportError::InvalidClient);
+        }
         const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
         if subject_token_type != ACCESS_TOKEN_TYPE {
             return Err(PassportError::UnsupportedTokenType(format!(
@@ -4300,6 +4484,27 @@ impl Passport {
         let user_id = subject.user_id;
         let family_id = random_token(40)?;
         let bound_jkt = dpop.map(|proof| proof.jkt.clone());
+        // Mint the ID token BEFORE the pair is issued (see
+        // `exchange_code`): a signing failure must not orphan a pair
+        // the caller never sees.
+        let id_token = if let Some(user_id) = user_id {
+            let lifetime_minutes = client
+                .access_token_minutes
+                .unwrap_or(self.access_token_minutes);
+            let (expires_in, _) = expiry_unix(now_unix(), lifetime_minutes);
+            self.mint_id_token(
+                user_id,
+                client,
+                &granted_scopes,
+                expires_in,
+                subject.nonce.as_deref(),
+                subject.auth_time,
+                subject.acr.as_deref(),
+            )
+            .await?
+        } else {
+            None
+        };
         let mut pair = self
             .issue_token(
                 user_id,
@@ -4320,19 +4525,7 @@ impl Passport {
             )
             .await
             .map_err(|error| PassportError::Storage(error.to_string()))?;
-        if let Some(user_id) = user_id {
-            pair.id_token = self
-                .mint_id_token(
-                    user_id,
-                    client,
-                    &granted_scopes,
-                    pair.expires_in,
-                    subject.nonce.as_deref(),
-                    subject.auth_time,
-                    subject.acr.as_deref(),
-                )
-                .await?;
-        }
+        pair.id_token = id_token;
         self.record_audit(
             "token_issued",
             Some(client.id),
@@ -4440,7 +4633,7 @@ impl Passport {
             return Err(laravel::Error::msg(format!("no client with ID {id}")));
         };
         if let Some(uri) = jwks_uri.as_deref() {
-            if !valid_redirect_uri(uri) && !uri.starts_with("https://") {
+            if !valid_redirect_uri(uri) {
                 return Err(laravel::Error::msg(format!(
                     "`{uri}` isn't a valid JWKS URI (https, or http on localhost)"
                 )));
@@ -4868,6 +5061,36 @@ impl Passport {
                 ));
             }
         }
+        // The URIs the server fetches or POSTs to (JWKS, sector,
+        // logout) are validated like redirect URIs: registration is
+        // open by default, so an unvalidated `jwks_uri` or
+        // `backchannel_logout_uri` would store an SSRF target. The
+        // post-logout URIs are client redirect URIs, like
+        // `redirect_uris` above.
+        for uri in [
+            params.jwks_uri.as_deref(),
+            params.sector_identifier_uri.as_deref(),
+            params.frontchannel_logout_uri.as_deref(),
+            params.backchannel_logout_uri.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !valid_redirect_uri(uri) {
+                return Err(laravel::Error::msg(format!(
+                    "`{uri}` isn't a valid URI (https, or http on localhost, no fragment)"
+                )));
+            }
+        }
+        if let Some(uris) = params.post_logout_redirect_uris.as_deref() {
+            for uri in uris {
+                if !valid_client_redirect_uri(uri, public) {
+                    return Err(laravel::Error::msg(format!(
+                        "`{uri}` isn't a valid post-logout redirect URI"
+                    )));
+                }
+            }
+        }
         let (client, secret) = if public {
             let client = self
                 .create_public_client(&name, None, &params.redirect_uris)
@@ -4969,7 +5192,38 @@ impl Passport {
         redirect_uris: Option<Vec<String>>,
         token_endpoint_auth_method: Option<String>,
     ) -> laravel::Result<Client> {
-        let mut client = self.update_client(id, name, redirect_uris).await?;
+        self.update_registered_client_with_options(
+            id,
+            name,
+            redirect_uris,
+            token_endpoint_auth_method,
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// Update a dynamically registered client (RFC 7592), with the
+    /// registration-time fields [`Passport::register_client`]
+    /// accepts: grant types, response types, and scope (the client's
+    /// allowed scopes). Every value is validated before anything is
+    /// persisted, so a bad field cannot half-apply an update — the
+    /// auth method used to be validated after the name and redirect
+    /// URIs were already stored.
+    // The seven parameters are the update's inputs; bundling them
+    // would only rename the call sites, so the lint is allowed here.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_registered_client_with_options(
+        &self,
+        id: i64,
+        name: Option<String>,
+        redirect_uris: Option<Vec<String>>,
+        token_endpoint_auth_method: Option<String>,
+        grant_types: Option<Vec<String>>,
+        response_types: Option<Vec<String>>,
+        scope: Option<Vec<String>>,
+    ) -> laravel::Result<Client> {
         if let Some(method) = token_endpoint_auth_method.as_deref() {
             if !self
                 .token_endpoint_auth_methods_supported()
@@ -4981,12 +5235,64 @@ impl Passport {
                     "token endpoint auth method `{method}` is not supported"
                 )));
             }
-            client.token_endpoint_auth_method = Some(method.to_owned());
-            db::table("oauth_clients")
-                .filter(db::col("id").eq(id))
-                .update(db::values! { token_endpoint_auth_method: method })
-                .await?;
         }
+        if let Some(grants) = grant_types.as_deref() {
+            let supported = self.grant_types_supported();
+            for grant in grants {
+                if !supported.iter().any(|held| held == grant) {
+                    return Err(laravel::Error::msg(format!(
+                        "grant type `{grant}` is not supported by this server"
+                    )));
+                }
+            }
+        }
+        if let Some(response_types) = response_types.as_deref() {
+            for response_type in response_types {
+                if response_type != "code" {
+                    return Err(laravel::Error::msg(format!(
+                        "response type `{response_type}` is not supported (only code)"
+                    )));
+                }
+            }
+        }
+        if let Some(scopes) = scope.as_deref() {
+            self.validate_scopes(scopes)
+                .map_err(|error| laravel::Error::msg(error.to_string()))?;
+        }
+        let mut client = self.update_client(id, name, redirect_uris).await?;
+        if let Some(method) = token_endpoint_auth_method.as_deref() {
+            client.token_endpoint_auth_method = Some(method.to_owned());
+        }
+        if let Some(grants) = grant_types.as_deref() {
+            client.grant_types = Some(grants.to_vec());
+        }
+        if let Some(response_types) = response_types.as_deref() {
+            client.response_types = Some(response_types.to_vec());
+        }
+        if let Some(scopes) = scope.as_deref() {
+            client.allowed_scopes = Some(scopes.to_vec());
+        }
+        let grant_types = client
+            .grant_types
+            .as_deref()
+            .map(|grants| serde_json::to_string(grants).unwrap_or_else(|_| "[]".into()));
+        let response_types = client
+            .response_types
+            .as_deref()
+            .map(|types| serde_json::to_string(types).unwrap_or_else(|_| "[]".into()));
+        let allowed_scopes = client
+            .allowed_scopes
+            .as_deref()
+            .map(|scopes| scopes.join(","));
+        db::table("oauth_clients")
+            .filter(db::col("id").eq(id))
+            .update(db::values! {
+                token_endpoint_auth_method: client.token_endpoint_auth_method.clone(),
+                grant_types: grant_types,
+                response_types: response_types,
+                allowed_scopes: allowed_scopes,
+            })
+            .await?;
         Ok(client)
     }
 
@@ -5008,6 +5314,8 @@ impl Passport {
     /// lives (600 seconds), and the poll interval (5 seconds). The
     /// user is authenticated out-of-band by the app's CIBA
     /// authenticator hook — this method only records the request.
+    /// The caller must have authenticated the client first: a revoked
+    /// client is rejected with `InvalidClient`.
     // The eight parameters are the request's inputs; bundling them
     // would only rename the call sites, so the lint is allowed here.
     #[allow(clippy::too_many_arguments)]
@@ -5022,7 +5330,39 @@ impl Passport {
         client_notification_endpoint: Option<String>,
         requested_expiry: Option<u64>,
     ) -> Result<(String, u64, u64), PassportError> {
+        if client.revoked {
+            return Err(PassportError::InvalidClient);
+        }
         self.validate_scopes_for_client(client, scopes)?;
+        // The notification endpoint is POSTed to server-side, so it
+        // is validated like the other server-fetched URIs (https, or
+        // http on loopback — `valid_redirect_uri` also bounds it to
+        // 2048 chars). The other stored strings are bounded too, so
+        // unbounded input cannot be stored.
+        if let Some(endpoint) = client_notification_endpoint.as_deref() {
+            if !valid_redirect_uri(endpoint) {
+                return Err(PassportError::InvalidRequest(
+                    "client_notification_endpoint isn't a valid URI (https, or http on localhost, no fragment)".into(),
+                ));
+            }
+        }
+        for (name, value) in [
+            ("login_hint", login_hint.as_deref()),
+            ("binding_message", binding_message.as_deref()),
+            ("user_code", user_code.as_deref()),
+            (
+                "client_notification_token",
+                client_notification_token.as_deref(),
+            ),
+        ] {
+            if let Some(value) = value {
+                if value.len() > MAX_CIBA_FIELD_LEN {
+                    return Err(PassportError::InvalidRequest(format!(
+                        "{name} is longer than {MAX_CIBA_FIELD_LEN} characters"
+                    )));
+                }
+            }
+        }
         let auth_req_id = random_token(40)?;
         let expires_in = requested_expiry.unwrap_or(600).clamp(1, 600);
         let now = now_unix();
@@ -5052,13 +5392,18 @@ impl Passport {
     /// answer is `authorization_pending`; once it approves, the poll
     /// issues the token pair (with an ID token when `openid` was
     /// requested); once it denies, the answer is `access_denied`.
-    /// The request is consumed when it issues tokens.
+    /// The request is consumed when it issues tokens. The caller
+    /// must have authenticated the client first: a revoked client is
+    /// rejected with `InvalidClient`.
     pub async fn poll_ciba(
         &self,
         auth_req_id: &str,
         client: &Client,
         dpop: Option<&DpopProof>,
     ) -> Result<TokenPair, PassportError> {
+        if client.revoked {
+            return Err(PassportError::InvalidClient);
+        }
         if auth_req_id.len() > MAX_CREDENTIAL_LEN {
             return Err(PassportError::InvalidGrant(
                 "the auth_req_id is unknown".into(),
@@ -5160,6 +5505,27 @@ impl Passport {
         let scopes: Vec<String> = serde_json::from_str(&row.scopes).unwrap_or_default();
         let family_id = random_token(40)?;
         let id = row.id.clone();
+        // The auth time is fixed once, so the minted ID token and
+        // the stored access token agree on it.
+        let auth_time = now_unix();
+        // Mint the ID token BEFORE the transaction commits (see
+        // `exchange_code`): a signing failure must not consume the
+        // request while the caller never sees the pair.
+        let lifetime_minutes = client
+            .access_token_minutes
+            .unwrap_or(self.access_token_minutes);
+        let (expires_in, _) = expiry_unix(now_unix(), lifetime_minutes);
+        let id_token = self
+            .mint_id_token(
+                user_id,
+                client,
+                &scopes,
+                expires_in,
+                None,
+                Some(auth_time),
+                None,
+            )
+            .await?;
         let pair = db::transaction(async |tx| {
             let claimed = laravel::db::query!(
                 tx,
@@ -5181,7 +5547,7 @@ impl Passport {
                     false,
                     &family_id,
                     None,
-                    Some(now_unix()),
+                    Some(auth_time),
                     dpop.map(|proof| proof.jkt.as_str()),
                     None,
                     None,
@@ -5199,17 +5565,9 @@ impl Passport {
                 "the auth_req_id was already used".into(),
             ));
         };
-        pair.id_token = self
-            .mint_id_token(
-                user_id,
-                client,
-                &scopes,
-                pair.expires_in,
-                None,
-                Some(now_unix()),
-                None,
-            )
-            .await?;
+        // The ID token was minted before the transaction (see
+        // above).
+        pair.id_token = id_token;
         self.record_audit(
             "token_issued",
             Some(client.id),

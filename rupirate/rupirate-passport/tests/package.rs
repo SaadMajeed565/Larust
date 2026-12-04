@@ -10,7 +10,7 @@ use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::Application;
 use rupirate_passport::{
     authenticate_with_passport, require_passport_dpop, require_passport_scope, AccessToken,
-    Passport, PassportServiceProvider,
+    Passport, PassportError, PassportServiceProvider,
 };
 use serde_json::json;
 
@@ -217,6 +217,62 @@ fn create_with_oidc_scopes() -> Application {
                     .get("/api/notes", me)
                     .middleware(authenticate_with_passport)
                     .middleware(require_passport_scope("notes.read".to_string()));
+            });
+        })
+        .refresh_database()
+        .create()
+}
+
+/// The same app, with a broken JWT signing key: every mint fails.
+/// The key loads lazily, so the app boots fine — only signing (and
+/// verification against the configured key) fails.
+fn create_with_bad_jwt_key() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("PASSPORT_JWT_PRIVATE_KEY_PEM", "not a valid PEM")
+        .with_env("PASSPORT_SCOPES", "openid profile email address phone")
+        .with_providers(|providers| {
+            providers.add(PassportServiceProvider);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<TestUsers>();
+        })
+        .with_services(|services| {
+            services.singleton(|_| async move { Ok(TestUsers) });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|routes| {
+                routes
+                    .get("/api/me", me)
+                    .middleware(authenticate_with_passport);
+            });
+        })
+        .refresh_database()
+        .create()
+}
+
+/// The same app, with dynamic registration gated by a bearer token.
+fn create_with_gated_registration() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("PASSPORT_REGISTRATION_REQUIRES_TOKEN", "true")
+        .with_env("PASSPORT_REGISTRATION_TOKEN", "registration-gate-token")
+        .with_providers(|providers| {
+            providers.add(PassportServiceProvider);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<TestUsers>();
+        })
+        .with_services(|services| {
+            services.singleton(|_| async move { Ok(TestUsers) });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|routes| {
+                routes
+                    .get("/api/me", me)
+                    .middleware(authenticate_with_passport);
             });
         })
         .refresh_database()
@@ -2215,6 +2271,13 @@ async fn userinfo_rejects_dpop_token_as_bearer(app: Application) {
         .await;
     userinfo.assert_status(401);
     assert_eq!(userinfo.json()["error"], "invalid_dpop_proof");
+    // The failure flows through the typed `PassportError`, so the
+    // description carries its `invalid DPoP proof: ` prefix, like
+    // the other DPoP paths.
+    assert_eq!(
+        userinfo.json()["error_description"],
+        "invalid DPoP proof: a DPoP proof is required"
+    );
 
     let proof = dpop_proof(
         TEST_JWT_PRIVATE_KEY_PEM,
@@ -4473,6 +4536,48 @@ async fn private_key_jwt_wrong_key_replay_and_expiry_fail(app: Application) {
 }
 
 #[laravel::test(app = create_with_jwt_key)]
+async fn client_assertion_min_iat_is_rejected_not_a_panic(app: Application) {
+    // The overflow: a client assertion with `iat = i64::MIN` makes
+    // `exp - iat` overflow in `authenticate_client_jwt`. The server
+    // must answer 401 `invalid_client`, not panic (debug) or accept
+    // the assertion. The assertion is otherwise well-formed and
+    // signed with the client's registered key, so only the lifetime
+    // check can reject it.
+    let (client, _) = make_client(&app).await;
+    let (n, e) = dpop_key(&app).await;
+    let passport = app.resolve::<Passport>().await;
+    passport
+        .set_client_jwks(client.id, None, Some(client_jwks_json(&n, &e)))
+        .await
+        .unwrap();
+    let assertion_type = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+    let aud = "http://localhost/oauth/token";
+    let claims = json!({
+        "iss": client.id.to_string(),
+        "sub": client.id.to_string(),
+        "aud": aud,
+        "iat": i64::MIN,
+        "exp": now_secs() + 60,
+        "jti": unique_jti(),
+    });
+    let key = jsonwebtoken::EncodingKey::from_rsa_pem(TEST_JWT_PRIVATE_KEY_PEM.as_bytes()).unwrap();
+    let assertion = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256),
+        &claims,
+        &key,
+    )
+    .unwrap();
+    app.post("/oauth/token")
+        .form(vec![
+            ("grant_type", "client_credentials".to_string()),
+            ("client_assertion_type", assertion_type.to_string()),
+            ("client_assertion", assertion),
+        ])
+        .await
+        .assert_status(401);
+}
+
+#[laravel::test(app = create_with_jwt_key)]
 async fn client_secret_jwt_rejected_without_encryption_key(app: Application) {
     // Review fix 3: with no `PASSPORT_SECRET_ENCRYPTION_KEY` the
     // server stores only the secret hash, so `client_secret_jwt`
@@ -6718,4 +6823,834 @@ async fn client_without_redirect_uris(app: Application) {
     .with_session(login_session(7))
     .await
     .assert_status(400);
+}
+
+/// Fix A: with a broken signing key, a code exchange fails BEFORE
+/// anything is stored — no orphaned pair, and the code is not
+/// burned, so the same code can be retried (it fails again with the
+/// same signing error, not with "already used").
+#[laravel::test(app = create_with_bad_jwt_key)]
+async fn code_exchange_with_broken_signing_key_mints_nothing(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let client = make_client(&app).await;
+    let code = authorization_code_with_query(&app, client.0.id, 7, "&scope=openid").await;
+    let result = passport
+        .exchange_code(
+            &code,
+            &client.0,
+            Some("https://app.example/callback"),
+            Some("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+        )
+        .await;
+    assert!(result.is_err(), "expected the exchange to fail: {result:?}");
+    let message = format!("{result:?}");
+    assert!(
+        message.contains("not a valid PKCS#8"),
+        "unexpected error: {message}"
+    );
+    assert!(passport.list_user_tokens(7).await.unwrap().is_empty());
+    // The code was not burned: retrying it hits the same signing
+    // failure, not the replay path.
+    let retry = passport
+        .exchange_code(
+            &code,
+            &client.0,
+            Some("https://app.example/callback"),
+            Some("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+        )
+        .await;
+    assert!(retry.is_err());
+    assert!(
+        format!("{retry:?}").contains("not a valid PKCS#8"),
+        "retry must still fail on the signing key, not on replay: {retry:?}"
+    );
+    assert!(passport.list_user_tokens(7).await.unwrap().is_empty());
+}
+
+/// Fix A: a successful exchange still returns the ID token.
+#[laravel::test(app = create_with_oidc_scopes)]
+async fn code_exchange_still_returns_id_token(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let client = make_client(&app).await;
+    let code = authorization_code_with_query(&app, client.0.id, 7, "&scope=openid").await;
+    let pair = passport
+        .exchange_code(
+            &code,
+            &client.0,
+            Some("https://app.example/callback"),
+            Some("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+        )
+        .await
+        .unwrap();
+    let id_token = pair.id_token.expect("the exchange must return an id_token");
+    let claims = verify_id_token(&app, &id_token, client.0.id).await;
+    assert_eq!(claims["sub"], "7");
+}
+
+/// Fix B: polling an approved device code whose user has since
+/// become invalid fails with `invalid_grant`.
+#[laravel::test(app = create_with_oidc_scopes)]
+async fn device_poll_rejects_invalid_user(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let client = make_client(&app).await;
+    let codes = request_device_code(&app, client.0.id, &client.1).await;
+    answer_device_request(&app, 99, codes["user_code"].as_str().unwrap(), "allow").await;
+    passport.set_user_validator(|id| async move { id != 99 });
+    let result = passport
+        .poll_device_code(codes["device_code"].as_str().unwrap(), &client.0)
+        .await;
+    assert!(result.is_err(), "expected the poll to fail: {result:?}");
+    assert!(matches!(result, Err(PassportError::InvalidGrant(_))));
+    assert!(passport.list_user_tokens(99).await.unwrap().is_empty());
+}
+
+/// Fix B: a device flow with `openid` scope returns an ID token,
+/// and records a `token_issued` audit event.
+#[laravel::test(app = create_with_oidc_scopes)]
+async fn device_poll_returns_id_token_for_openid(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let client = make_client(&app).await;
+    let response = app
+        .post("/oauth/device/code")
+        .form(vec![
+            ("client_id", client.0.id.to_string()),
+            ("client_secret", client.1.clone()),
+            ("scope", "openid".to_string()),
+        ])
+        .await;
+    response.assert_ok();
+    let body = response.json();
+    answer_device_request(&app, 7, body["user_code"].as_str().unwrap(), "allow").await;
+    let pair = passport
+        .poll_device_code(body["device_code"].as_str().unwrap(), &client.0)
+        .await
+        .unwrap();
+    let id_token = pair.id_token.expect("the poll must return an id_token");
+    let claims = verify_id_token(&app, &id_token, client.0.id).await;
+    assert_eq!(claims["sub"], "7");
+    let events = passport
+        .list_audit_events(
+            rupirate_passport::AuditFilter {
+                event: Some("token_issued".to_string()),
+                ..Default::default()
+            },
+            10,
+        )
+        .await
+        .unwrap();
+    assert!(
+        events.iter().any(|event| event
+            .details
+            .as_ref()
+            .and_then(|details| details.get("grant"))
+            == Some(&json!("device_code"))),
+        "expected a device_code token_issued event: {events:?}"
+    );
+}
+
+/// Fix C: adding a signing key BEFORE any token is minted must not
+/// drop the configured key from the JWKS.
+#[laravel::test(app = create_with_jwt_key)]
+async fn signing_key_rotation_before_any_mint_keeps_configured_key(app: Application) {
+    use base64::Engine as _;
+    use rsa::pkcs8::DecodePrivateKey as _;
+    use rsa::traits::PublicKeyParts as _;
+    let passport = app.resolve::<Passport>().await;
+    // The configured key's kid, computed from the test keypair.
+    let private = rsa::RsaPrivateKey::from_pkcs8_pem(TEST_JWT_PRIVATE_KEY_PEM).unwrap();
+    let public = rsa::RsaPublicKey::from(&private);
+    let n = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public.n().to_bytes_be());
+    let e = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public.e().to_bytes_be());
+    let configured_kid = dpop_thumbprint(&n, &e);
+    let new_kid = passport
+        .add_signing_key(&generate_rsa_private_pem())
+        .unwrap();
+    let jwks = app.get("/.well-known/jwks.json").await.json();
+    let kids: Vec<&str> = jwks["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|key| key["kid"].as_str().unwrap())
+        .collect();
+    assert_eq!(kids.len(), 2, "JWKS must hold both keys: {kids:?}");
+    assert!(kids.contains(&configured_kid.as_str()), "{kids:?}");
+    assert!(kids.contains(&new_kid.as_str()), "{kids:?}");
+    // Retiring the new key (after the store was initialized) leaves
+    // just the configured key.
+    passport.retire_signing_key(&new_kid).unwrap();
+    let jwks = app.get("/.well-known/jwks.json").await.json();
+    assert_eq!(jwks["keys"].as_array().unwrap().len(), 1);
+}
+
+/// Fix D: `set_client_jwks` rejects bad URIs instead of rescuing
+/// them with the `https://` prefix check.
+#[laravel::test(app = create)]
+async fn set_client_jwks_rejects_bad_uris(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let client = make_client(&app).await;
+    passport
+        .set_client_jwks(
+            client.0.id,
+            Some("https://example.com/jwks.json".to_string()),
+            None,
+        )
+        .await
+        .unwrap();
+    for bad in [
+        "https://example.com/#fragment",
+        "https://exa mple.com/jwks.json",
+        "https://",
+    ] {
+        assert!(
+            passport
+                .set_client_jwks(client.0.id, Some(bad.to_string()), None)
+                .await
+                .is_err(),
+            "{bad} must be rejected"
+        );
+    }
+}
+
+/// Fix E: dynamic registration validates the server-fetched URIs —
+/// a metadata-SSRF `jwks_uri` is refused, a valid one is accepted.
+#[laravel::test(app = create)]
+async fn dynamic_registration_validates_server_fetched_uris(app: Application) {
+    app.post("/oauth/register")
+        .form(vec![
+            ("client_name", "SSRF App".to_string()),
+            ("redirect_uris", "https://app.example/callback".to_string()),
+            ("jwks_uri", "http://169.254.169.254/".to_string()),
+        ])
+        .await
+        .assert_status(400);
+    app.post("/oauth/register")
+        .form(vec![
+            ("client_name", "SSRF App".to_string()),
+            ("redirect_uris", "https://app.example/callback".to_string()),
+            ("jwks_uri", "https://example.com/jwks#fragment".to_string()),
+        ])
+        .await
+        .assert_status(400);
+    app.post("/oauth/register")
+        .form(vec![
+            ("client_name", "Good App".to_string()),
+            ("redirect_uris", "https://app.example/callback".to_string()),
+            ("jwks_uri", "https://example.com/jwks.json".to_string()),
+        ])
+        .await
+        .assert_status(201);
+}
+
+/// Fix F: a CIBA request with an SSRF notification endpoint is
+/// rejected; a valid `https://` endpoint is accepted; over-long
+/// stored strings are rejected.
+#[laravel::test(app = create_with_jwt_key)]
+async fn ciba_rejects_ssrf_notification_endpoint(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let (client, _) = make_client(&app).await;
+    let result = passport
+        .create_ciba_request(
+            &client,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            Some("http://169.254.169.254/notify".to_string()),
+            None,
+        )
+        .await;
+    assert!(
+        matches!(result, Err(PassportError::InvalidRequest(_))),
+        "an SSRF endpoint must be rejected: {result:?}"
+    );
+    let ok = passport
+        .create_ciba_request(
+            &client,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            Some("https://app.example/notify".to_string()),
+            None,
+        )
+        .await;
+    assert!(
+        ok.is_ok(),
+        "a valid https endpoint must be accepted: {ok:?}"
+    );
+    let long = "x".repeat(513);
+    assert!(
+        passport
+            .create_ciba_request(&client, &[], Some(long), None, None, None, None, None)
+            .await
+            .is_err(),
+        "a 513-char login_hint must be rejected"
+    );
+}
+
+/// Fix G: an update with an invalid auth method fails BEFORE any
+/// of it is persisted — the name and redirect URIs stay as they were.
+#[laravel::test(app = create)]
+async fn update_registered_client_validates_before_persisting(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let registration = passport
+        .register_client(rupirate_passport::ClientRegistration {
+            client_name: Some("Half Apply".to_string()),
+            redirect_uris: vec!["https://app.example/callback".to_string()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let result = passport
+        .update_registered_client(
+            registration.client_id,
+            Some("New Name".to_string()),
+            Some(vec!["https://app.example/other".to_string()]),
+            Some("not-a-method".to_string()),
+        )
+        .await;
+    assert!(
+        result.is_err(),
+        "an invalid auth method must fail: {result:?}"
+    );
+    let read = app
+        .get(format!("/oauth/register/{}", registration.client_id))
+        .header(
+            "authorization",
+            format!("Bearer {}", registration.registration_access_token),
+        )
+        .await;
+    read.assert_ok();
+    assert_eq!(read.json()["client_name"], "Half Apply");
+    assert_eq!(
+        read.json()["redirect_uris"],
+        json!(["https://app.example/callback"])
+    );
+}
+
+/// Fix H: direct library callers get the same revoked-client check
+/// the HTTP layer applies.
+#[laravel::test(app = create)]
+async fn service_methods_reject_revoked_clients(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let (client, _) = make_client(&app).await;
+    passport.revoke_client(client.id).await.unwrap();
+    let revoked = passport.find_client(client.id).await.unwrap().unwrap();
+    assert!(revoked.revoked);
+    assert!(matches!(
+        passport.client_credentials(&revoked, &[]).await,
+        Err(PassportError::InvalidClient)
+    ));
+    assert!(matches!(
+        passport.request_device_code(&revoked, &[]).await,
+        Err(PassportError::InvalidClient)
+    ));
+}
+
+/// Fix I: each revocation writes its audit event.
+#[laravel::test(app = create)]
+async fn revocations_write_audit_events(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    // A refresh-token revocation → `token_revoked` (user 7).
+    let (client, secret) = make_client(&app).await;
+    let (_, refresh7) = authorization_code_pair(&app, client.id, &secret, 7).await;
+    passport.revoke_refresh_token(&refresh7).await.unwrap();
+    // Revoking everything for a user → `user_tokens_revoked` (user 8).
+    let (_, _) = authorization_code_pair(&app, client.id, &secret, 8).await;
+    let revoked = passport.revoke_all_for_user(8).await.unwrap();
+    assert!(revoked >= 2, "a pair has two tokens: {revoked}");
+    // Revoking a family → `family_revoked` (user 9).
+    let (_, _) = authorization_code_pair(&app, client.id, &secret, 9).await;
+    let tokens = passport
+        .admin_tokens(Some(client.id), Some(9), 10, 0)
+        .await
+        .unwrap();
+    let family_id = tokens[0]["family_id"].as_str().unwrap().to_string();
+    passport.revoke_family(&family_id).await.unwrap();
+    // Revoking the client → `client_revoked`.
+    passport.revoke_client(client.id).await.unwrap();
+    for event in [
+        "token_revoked",
+        "user_tokens_revoked",
+        "family_revoked",
+        "client_revoked",
+    ] {
+        let rows = passport
+            .list_audit_events(
+                rupirate_passport::AuditFilter {
+                    event: Some(event.to_string()),
+                    ..Default::default()
+                },
+                10,
+            )
+            .await
+            .unwrap();
+        assert!(!rows.is_empty(), "expected a {event} audit row");
+        assert!(rows.iter().all(|row| row.event == event));
+    }
+}
+
+/// Fix L: a client assertion with `iat` an hour in the future is
+/// rejected (jsonwebtoken never checks `iat`).
+#[laravel::test(app = create_with_jwt_key)]
+async fn client_assertion_future_iat_is_rejected(app: Application) {
+    let (client, _) = make_client(&app).await;
+    let (n, e) = dpop_key(&app).await;
+    let passport = app.resolve::<Passport>().await;
+    passport
+        .set_client_jwks(client.id, None, Some(client_jwks_json(&n, &e)))
+        .await
+        .unwrap();
+    let assertion_type = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+    let aud = "http://localhost/oauth/token";
+    let claims = json!({
+        "iss": client.id.to_string(),
+        "sub": client.id.to_string(),
+        "aud": aud,
+        "iat": now_secs() + 3600,
+        "exp": now_secs() + 3660,
+        "jti": unique_jti(),
+    });
+    let key = jsonwebtoken::EncodingKey::from_rsa_pem(TEST_JWT_PRIVATE_KEY_PEM.as_bytes()).unwrap();
+    let assertion = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256),
+        &claims,
+        &key,
+    )
+    .unwrap();
+    app.post("/oauth/token")
+        .form(vec![
+            ("grant_type", "client_credentials".to_string()),
+            ("client_assertion_type", assertion_type.to_string()),
+            ("client_assertion", assertion),
+        ])
+        .await
+        .assert_status(401);
+}
+
+/// Fix M: the admin audit endpoint paginates — page 2 returns the
+/// older events, not page 1's rows again.
+#[laravel::test(app = create_with_admin)]
+async fn admin_audit_paginates(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    for n in 0..5 {
+        passport
+            .record_audit("seed_event", None, None, None, json!({"n": n}))
+            .await;
+    }
+    let auth = "Bearer admin-secret-token";
+    let page1 = app
+        .get("/oauth/admin/audit?event=seed_event&page=1&per_page=2")
+        .header("authorization", auth)
+        .await;
+    page1.assert_ok();
+    let page2 = app
+        .get("/oauth/admin/audit?event=seed_event&page=2&per_page=2")
+        .header("authorization", auth)
+        .await;
+    page2.assert_ok();
+    let rows1 = page1.json()["events"].as_array().unwrap().clone();
+    let rows2 = page2.json()["events"].as_array().unwrap().clone();
+    assert_eq!(rows1.len(), 2);
+    assert_eq!(rows2.len(), 2);
+    let ids1: Vec<i64> = rows1
+        .iter()
+        .map(|row| row["id"].as_i64().unwrap())
+        .collect();
+    let ids2: Vec<i64> = rows2
+        .iter()
+        .map(|row| row["id"].as_i64().unwrap())
+        .collect();
+    assert!(
+        ids1.iter().all(|id| !ids2.contains(id)),
+        "pages must differ"
+    );
+    assert!(
+        ids2.iter().all(|id| ids1.iter().all(|first| id < first)),
+        "page 2 holds the older events: {ids1:?} vs {ids2:?}"
+    );
+}
+
+/// Fix N: logging out ends the OP session — a marker in the session
+/// is gone from the session the logout leaves behind.
+#[laravel::test(app = create_with_jwt_key)]
+async fn logout_ends_the_session(app: Application) {
+    // Fix N: logging out ends the OP session. The proof is a
+    // session marker: it is in the session the authorize page leaves
+    // behind, and it is gone from the session the logout leaves
+    // behind — `session.invalidate()` destroys the session data.
+    // (A follow-up authorize request answers 401 either way in this
+    // test app, because the seeded login fingerprint never matches
+    // the guard's HMAC, so the marker — not the status — is the
+    // assertion that catches a missing invalidation.)
+    let (client, secret) = make_client(&app).await;
+    let passport = app.resolve::<Passport>().await;
+    passport
+        .set_client_logout_uris(
+            client.id,
+            None,
+            None,
+            vec!["https://app.example/logged-out".to_string()],
+        )
+        .await
+        .unwrap();
+    let body = oidc_code_pair(&app, client.id, &secret, 7, Some("openid"), None).await;
+    let id_token = body["id_token"].as_str().unwrap().to_string();
+    let page = app
+        .get(format!(
+            "/oauth/authorize?client_id={}&redirect_uri=https://app.example/callback&response_type=code&state=xyz",
+            client.id
+        ))
+        .acting_as(&TestUser { id: 7 })
+        .with_session(json!({
+            "_auth.web": {"id": 7, "fingerprint": "test"},
+            "marker": "before-logout",
+        }))
+        .await;
+    page.assert_ok();
+    page.assert_session_has("marker", "before-logout");
+    let logged_out = app
+        .get(format!(
+            "/oauth/logout?id_token_hint={id_token}&post_logout_redirect_uri=https://app.example/logged-out"
+        ))
+        .with_cookies_from(&page)
+        .await;
+    logged_out.assert_redirect();
+    assert!(
+        logged_out.session("marker").is_none(),
+        "the logout must destroy the session data"
+    );
+}
+
+/// Fix O: a dynamic-registration update applies grant_types,
+/// response_types, and scope.
+#[laravel::test(app = create_with_scopes)]
+async fn dynamic_registration_update_applies_grant_types_response_types_scope(app: Application) {
+    let response = app
+        .post("/oauth/register")
+        .form(vec![
+            ("client_name", "Updatable".to_string()),
+            ("redirect_uris", "https://app.example/callback".to_string()),
+        ])
+        .await;
+    response.assert_status(201);
+    let body = response.json();
+    let client_id = body["client_id"].as_str().unwrap().to_string();
+    let registration_token = body["registration_access_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let updated = app
+        .put(format!("/oauth/register/{client_id}"))
+        .header("authorization", format!("Bearer {registration_token}"))
+        .form(vec![
+            ("grant_types", "client_credentials".to_string()),
+            ("response_types", "code".to_string()),
+            ("scope", "read".to_string()),
+        ])
+        .await;
+    updated.assert_ok();
+    let read = app
+        .get(format!("/oauth/register/{client_id}"))
+        .header("authorization", format!("Bearer {registration_token}"))
+        .await;
+    read.assert_ok();
+    assert_eq!(read.json()["grant_types"], json!(["client_credentials"]));
+    assert_eq!(read.json()["response_types"], json!(["code"]));
+    assert_eq!(read.json()["scope"], "read");
+}
+
+/// Fix P: `prompt=consent` overrides `skip_consent` — the consent
+/// screen shows; without the prompt the client still skips it.
+#[laravel::test(app = create)]
+async fn skip_consent_does_not_override_prompt_consent(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let (client, _) = passport
+        .create_client_with_options(
+            "First Party",
+            None,
+            &["https://app.example/callback".to_string()],
+            false,
+            rupirate_passport::ClientOptions {
+                skip_consent: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let page = app
+        .get(format!(
+            "/oauth/authorize?client_id={}&redirect_uri=https://app.example/callback&response_type=code&state=xyz&prompt=consent",
+            client.id
+        ))
+        .acting_as(&TestUser { id: 7 })
+        .with_session(login_session(7))
+        .await;
+    page.assert_ok().assert_see("First Party");
+    let skipped = app
+        .get(format!(
+            "/oauth/authorize?client_id={}&redirect_uri=https://app.example/callback&response_type=code&state=xyz",
+            client.id
+        ))
+        .acting_as(&TestUser { id: 7 })
+        .with_session(login_session(7))
+        .await;
+    skipped.assert_redirect();
+    assert!(query_value(skipped.header("location").unwrap(), "code").is_some());
+}
+
+/// Fix Q: bearer 401s carry a `WWW-Authenticate: Bearer` header —
+/// on the protected route and on userinfo, with no token and with a
+/// bad token.
+#[laravel::test(app = create)]
+async fn bearer_401s_carry_www_authenticate(app: Application) {
+    let missing = app.get("/api/me").await;
+    missing.assert_status(401);
+    let header = missing
+        .header("www-authenticate")
+        .expect("a WWW-Authenticate header");
+    assert!(header.starts_with("Bearer"), "got: {header}");
+    let bad = app
+        .get("/api/me")
+        .header("authorization", "Bearer <redacted>")
+        .await;
+    bad.assert_status(401);
+    let header = bad
+        .header("www-authenticate")
+        .expect("a WWW-Authenticate header");
+    assert!(header.contains("invalid_token"), "got: {header}");
+    let userinfo_missing = app.get("/oauth/userinfo").await;
+    userinfo_missing.assert_status(401);
+    assert!(
+        userinfo_missing
+            .header("www-authenticate")
+            .is_some_and(|header| header.starts_with("Bearer")),
+        "userinfo without a token must answer WWW-Authenticate: Bearer"
+    );
+    let userinfo_bad = app
+        .get("/oauth/userinfo")
+        .header("authorization", "Bearer <redacted>")
+        .await;
+    userinfo_bad.assert_status(401);
+    assert!(
+        userinfo_bad
+            .header("www-authenticate")
+            .is_some_and(|header| header.contains("invalid_token")),
+        "userinfo with a bad token must answer WWW-Authenticate: Bearer"
+    );
+}
+
+/// Fix T: `revoke_all_for_user` revokes every token the user holds —
+/// introspection goes inactive and the refresh token stops working.
+#[laravel::test(app = create)]
+async fn revoke_all_for_user_revokes_every_token(app: Application) {
+    let (client, secret) = make_client(&app).await;
+    let (access, refresh) = authorization_code_pair(&app, client.id, &secret, 7).await;
+    let passport = app.resolve::<Passport>().await;
+    let revoked = passport.revoke_all_for_user(7).await.unwrap();
+    assert!(revoked >= 2, "a pair has two tokens: {revoked}");
+    let introspection = introspect_token(&app, client.id, &secret, &access).await;
+    assert_eq!(introspection["active"], false);
+    refresh_pair(&app, client.id, &secret, &refresh)
+        .await
+        .assert_status(400);
+}
+
+/// Fix T: `create_public_client_with_options` stores the per-client
+/// configuration it is given.
+#[laravel::test(app = create_with_scopes)]
+async fn create_public_client_with_options_sets_per_client_config(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let client = passport
+        .create_public_client_with_options(
+            "Public Options",
+            Some(7),
+            &["com.example.app:/callback".to_string()],
+            rupirate_passport::ClientOptions {
+                access_token_minutes: Some(5),
+                refresh_token_minutes: Some(60),
+                allowed_scopes: Some(vec!["read".to_string()]),
+                skip_consent: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!client.is_confidential());
+    assert_eq!(client.access_token_minutes, Some(5));
+    assert_eq!(client.refresh_token_minutes, Some(60));
+    assert_eq!(client.allowed_scopes, Some(vec!["read".to_string()]));
+    assert!(client.skip_consent);
+    let stored = passport.find_client(client.id).await.unwrap().unwrap();
+    assert_eq!(stored.access_token_minutes, Some(5));
+    assert!(stored.skip_consent);
+}
+
+/// Fix T: `set_client_sector_identifier` stores the URI and rejects
+/// a fragment URI.
+#[laravel::test(app = create)]
+async fn set_client_sector_identifier_stores_the_uri(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let (client, _) = make_client(&app).await;
+    let updated = passport
+        .set_client_sector_identifier(client.id, "https://app.example/sector".to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        updated.sector_identifier_uri,
+        Some("https://app.example/sector".to_string())
+    );
+    assert!(passport
+        .set_client_sector_identifier(client.id, "https://example.com/#fragment".to_string())
+        .await
+        .is_err());
+}
+
+/// Fix T: a personal access token issued with a DPoP proof is
+/// DPoP-bound and has no refresh token.
+#[laravel::test(app = create_with_dpop)]
+async fn personal_access_token_with_dpop_binds(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let (n, e) = dpop_key(&app).await;
+    let (client, _) = passport
+        .create_client(
+            "Personal",
+            Some(7),
+            &["https://app.example/callback".to_string()],
+            true,
+        )
+        .await
+        .unwrap();
+    let proof = dpop_proof(
+        TEST_JWT_PRIVATE_KEY_PEM,
+        &n,
+        &e,
+        "POST",
+        "http://localhost/oauth/token",
+        now_secs(),
+        &unique_jti(),
+        None,
+    );
+    let validated = passport
+        .validate_dpop_proof(&proof, "POST", "http://localhost/oauth/token", None)
+        .await
+        .unwrap();
+    let pair = passport
+        .personal_access_token_with_dpop(7, client.id, "script", &[], Some(&validated))
+        .await
+        .unwrap();
+    assert_eq!(pair.token_type, "DPoP");
+    assert!(pair.refresh_token.is_none());
+}
+
+/// Fix T: `client_credentials_with_dpop_and_details` binds the token
+/// to the proof and echoes rich authorization details.
+#[laravel::test(app = create_with_dpop)]
+async fn client_credentials_with_dpop_and_details_binds(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let (n, e) = dpop_key(&app).await;
+    let (client, _) = make_client(&app).await;
+    let proof = dpop_proof(
+        TEST_JWT_PRIVATE_KEY_PEM,
+        &n,
+        &e,
+        "POST",
+        "http://localhost/oauth/token",
+        now_secs(),
+        &unique_jti(),
+        None,
+    );
+    let validated = passport
+        .validate_dpop_proof(&proof, "POST", "http://localhost/oauth/token", None)
+        .await
+        .unwrap();
+    let pair = passport
+        .client_credentials_with_dpop_and_details(&client, &[], Some(&validated), None, None)
+        .await
+        .unwrap();
+    assert_eq!(pair.token_type, "DPoP");
+    let details = json!([{
+        "type": "payment_initiation",
+        "actions": ["initiate"],
+        "locations": ["https://example.com/payments"],
+    }]);
+    let proof2 = dpop_proof(
+        TEST_JWT_PRIVATE_KEY_PEM,
+        &n,
+        &e,
+        "POST",
+        "http://localhost/oauth/token",
+        now_secs(),
+        &unique_jti(),
+        None,
+    );
+    let validated2 = passport
+        .validate_dpop_proof(&proof2, "POST", "http://localhost/oauth/token", None)
+        .await
+        .unwrap();
+    let with_details = passport
+        .client_credentials_with_dpop_and_details(
+            &client,
+            &[],
+            Some(&validated2),
+            Some(&details.to_string()),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(with_details.authorization_details, Some(details));
+}
+
+/// Fix T: `refresh_with_dpop_and_details` rotates a DPoP-bound pair
+/// and keeps the new access token bound.
+#[laravel::test(app = create_with_dpop)]
+async fn refresh_with_dpop_and_details_rotates_bound_pair(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let (n, e) = dpop_key(&app).await;
+    let (client, secret) = make_client(&app).await;
+    let (access, refresh, _) = dpop_code_pair(&app, client.id, &secret, 7).await;
+    let proof = dpop_proof(
+        TEST_JWT_PRIVATE_KEY_PEM,
+        &n,
+        &e,
+        "POST",
+        "http://localhost/oauth/token",
+        now_secs(),
+        &unique_jti(),
+        None,
+    );
+    let validated = passport
+        .validate_dpop_proof(&proof, "POST", "http://localhost/oauth/token", None)
+        .await
+        .unwrap();
+    let rotated = passport
+        .refresh_with_dpop_and_details(&refresh, &client, Some(&validated), None, None)
+        .await
+        .unwrap();
+    assert_eq!(rotated.token_type, "DPoP");
+    assert_ne!(rotated.access_token, access);
+    assert!(rotated.refresh_token.is_some());
+}
+
+/// Fix T: with `registration_requires_token` configured, an ungated
+/// registration is rejected and a gated one with the token succeeds.
+#[laravel::test(app = create_with_gated_registration)]
+async fn dynamic_registration_requires_token_when_configured(app: Application) {
+    app.post("/oauth/register")
+        .form(vec![
+            ("client_name", "Ungated".to_string()),
+            ("redirect_uris", "https://app.example/callback".to_string()),
+        ])
+        .await
+        .assert_status(401);
+    app.post("/oauth/register")
+        .header("authorization", "Bearer registration-gate-token")
+        .form(vec![
+            ("client_name", "Gated".to_string()),
+            ("redirect_uris", "https://app.example/callback".to_string()),
+        ])
+        .await
+        .assert_status(201);
 }

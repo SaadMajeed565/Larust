@@ -31,6 +31,15 @@ use crate::passport::Passport;
 /// false), the migrations, and the `passport:*` commands.
 pub struct PassportServiceProvider;
 
+/// Apply the rate-limit throttle to a route, when one is configured.
+/// The machine routes are listed once and throttled conditionally,
+/// instead of once per throttle branch.
+fn apply_throttle(route: &mut laravel::routing::Route, throttle: Option<&Throttle>) {
+    if let Some(throttle) = throttle {
+        route.middleware(throttle.clone());
+    }
+}
+
 impl ServiceProvider for PassportServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         config.discover(env!("CARGO_CRATE_NAME"), env);
@@ -56,8 +65,7 @@ impl ServiceProvider for PassportServiceProvider {
             // the session at the authorize screen, exactly as it does
             // at any other protected route. Apps that register the
             // routes themselves (`routes = false`) must add this
-            // middleware too; the README's manual-registration example
-            // shows it.
+            // middleware too.
             app.routing().web(move |route| {
                 route
                     .get(&format!("{prefix}/authorize"), crate::http::authorize_get)
@@ -118,6 +126,11 @@ impl ServiceProvider for PassportServiceProvider {
             });
             let prefix = config.prefix.clone();
             let rate_limit = config.token_rate_limit_per_minute;
+            let throttle = if rate_limit > 0 {
+                Some(Throttle::per_minute(rate_limit))
+            } else {
+                None
+            };
             // The token endpoints take no middleware group: they are
             // machine-to-machine routes, with no session and no CSRF
             // check. (The `api` group would prefix them with `/api`.)
@@ -125,37 +138,33 @@ impl ServiceProvider for PassportServiceProvider {
             // stolen client id cannot be brute-forced without limit
             // (A-M4). A limit of 0 disables the throttle.
             app.routing().routes(move |route| {
-                if rate_limit > 0 {
-                    let throttle = Throttle::per_minute(rate_limit);
-                    route
-                        .post(&format!("{prefix}/token"), crate::http::token)
-                        .middleware(throttle.clone());
-                    route
-                        .post(&format!("{prefix}/revoke"), crate::http::revoke)
-                        .middleware(throttle.clone());
-                    route
-                        .post(&format!("{prefix}/introspect"), crate::http::introspect)
-                        .middleware(throttle.clone());
-                    // The device code endpoint is client-authenticated
-                    // like the token endpoint, and throttled the same
-                    // way (a stolen client id cannot mint device
-                    // codes without limit).
-                    route
-                        .post(&format!("{prefix}/device/code"), crate::http::device_code)
-                        .middleware(throttle.clone());
-                    // The pushed authorization request endpoint
-                    // (RFC 9126) is client-authenticated like the
-                    // token endpoint, and throttled the same way.
-                    route
-                        .post(&format!("{prefix}/par"), crate::http::par)
-                        .middleware(throttle);
-                } else {
-                    route.post(&format!("{prefix}/token"), crate::http::token);
-                    route.post(&format!("{prefix}/revoke"), crate::http::revoke);
-                    route.post(&format!("{prefix}/introspect"), crate::http::introspect);
-                    route.post(&format!("{prefix}/device/code"), crate::http::device_code);
-                    route.post(&format!("{prefix}/par"), crate::http::par);
-                }
+                apply_throttle(
+                    route.post(&format!("{prefix}/token"), crate::http::token),
+                    throttle.as_ref(),
+                );
+                apply_throttle(
+                    route.post(&format!("{prefix}/revoke"), crate::http::revoke),
+                    throttle.as_ref(),
+                );
+                apply_throttle(
+                    route.post(&format!("{prefix}/introspect"), crate::http::introspect),
+                    throttle.as_ref(),
+                );
+                // The device code endpoint is client-authenticated
+                // like the token endpoint, and throttled the same
+                // way (a stolen client id cannot mint device
+                // codes without limit).
+                apply_throttle(
+                    route.post(&format!("{prefix}/device/code"), crate::http::device_code),
+                    throttle.as_ref(),
+                );
+                // The pushed authorization request endpoint
+                // (RFC 9126) is client-authenticated like the
+                // token endpoint, and throttled the same way.
+                apply_throttle(
+                    route.post(&format!("{prefix}/par"), crate::http::par),
+                    throttle.as_ref(),
+                );
             });
             // The JWKS lives at the app root, not under the package
             // prefix: `/.well-known/jwks.json` is the standard
@@ -185,55 +194,47 @@ impl ServiceProvider for PassportServiceProvider {
             // JSON API, not an HTML dashboard.
             let prefix = config.prefix.clone();
             let rate_limit = config.token_rate_limit_per_minute;
+            let throttle = if rate_limit > 0 {
+                Some(Throttle::per_minute(rate_limit))
+            } else {
+                None
+            };
             app.routing().routes(move |route| {
-                if rate_limit > 0 {
-                    let throttle = Throttle::per_minute(rate_limit);
-                    route
-                        .post(&format!("{prefix}/register"), crate::http::register)
-                        .middleware(throttle.clone());
-                    route
-                        .post(&format!("{prefix}/bc-authorize"), crate::http::bc_authorize)
-                        .middleware(throttle.clone());
-                    // The per-client registration routes (RFC 7592)
-                    // are client-authenticated like the register
-                    // endpoint, and throttled the same way — a
-                    // stolen registration token must not let an
-                    // attacker read or delete the client without
-                    // limit.
-                    route
-                        .get(
-                            &format!("{prefix}/register/{{client_id}}"),
-                            crate::http::register_get,
-                        )
-                        .middleware(throttle.clone());
-                    route
-                        .put(
-                            &format!("{prefix}/register/{{client_id}}"),
-                            crate::http::register_update,
-                        )
-                        .middleware(throttle.clone());
-                    route
-                        .delete(
-                            &format!("{prefix}/register/{{client_id}}"),
-                            crate::http::register_delete,
-                        )
-                        .middleware(throttle);
-                } else {
-                    route.post(&format!("{prefix}/register"), crate::http::register);
-                    route.post(&format!("{prefix}/bc-authorize"), crate::http::bc_authorize);
+                apply_throttle(
+                    route.post(&format!("{prefix}/register"), crate::http::register),
+                    throttle.as_ref(),
+                );
+                apply_throttle(
+                    route.post(&format!("{prefix}/bc-authorize"), crate::http::bc_authorize),
+                    throttle.as_ref(),
+                );
+                // The per-client registration routes (RFC 7592)
+                // are client-authenticated like the register
+                // endpoint, and throttled the same way — a
+                // stolen registration token must not let an
+                // attacker read or delete the client without
+                // limit.
+                apply_throttle(
                     route.get(
                         &format!("{prefix}/register/{{client_id}}"),
                         crate::http::register_get,
-                    );
+                    ),
+                    throttle.as_ref(),
+                );
+                apply_throttle(
                     route.put(
                         &format!("{prefix}/register/{{client_id}}"),
                         crate::http::register_update,
-                    );
+                    ),
+                    throttle.as_ref(),
+                );
+                apply_throttle(
                     route.delete(
                         &format!("{prefix}/register/{{client_id}}"),
                         crate::http::register_delete,
-                    );
-                }
+                    ),
+                    throttle.as_ref(),
+                );
                 route.get(
                     &format!("{prefix}/admin/clients"),
                     crate::http::admin_clients,

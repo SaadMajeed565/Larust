@@ -84,9 +84,8 @@ struct AuthorizeRequest {
     /// origin + " " + opbs))`, where `opbs` is the browser-state
     /// value stored in the session. The RP computes the same value
     /// from the `session_state` this response returns — this server
-    /// omits the RP salt from the formula (see the README), so the
-    /// value the RP computes and the value the iframe computes
-    /// agree.
+    /// omits the RP salt from the formula, so the value the RP
+    /// computes and the value the iframe computes agree.
     #[serde(default)]
     session_state: Option<String>,
 }
@@ -218,6 +217,21 @@ fn no_store(response: Response) -> Response {
     response
         .with_header("cache-control", "no-store")
         .with_header("pragma", "no-cache")
+}
+
+/// A 401 for a missing or invalid bearer token (RFC 6750 §3): the
+/// `WWW-Authenticate` header carries the `invalid_token` error, so
+/// the client knows the token was the problem — a bare 401 leaves
+/// it guessing which scheme to use. The DPoP 401 already sets its
+/// own `WWW-Authenticate: DPoP` header (see `userinfo`); this one
+/// is for the bearer paths.
+fn bearer_unauthorized(description: &str) -> Response {
+    no_store(
+        oauth_error_code(401, "invalid_token", description).with_header(
+            "www-authenticate",
+            format!("Bearer error=\"invalid_token\", error_description=\"{description}\""),
+        ),
+    )
 }
 
 /// The authorization request's query string.
@@ -453,7 +467,7 @@ fn authorize_response(
             let mut claims = serde_json::json!({
                 "iss": passport.issuer(),
                 "aud": client.id.to_string(),
-                "exp": now + 600,
+                "exp": now.saturating_add(600),
                 "iat": now,
             });
             if let Some(code) = code {
@@ -937,8 +951,10 @@ pub async fn authorize_get(
     // code — the user is already authenticated (checked above), so
     // there is no consent screen to show. Only for apps the operator
     // controls and trusts; a third-party client with this flag is a
-    // security hole (see `Client::skip_consent`).
-    if client.skip_consent {
+    // security hole (see `Client::skip_consent`). `prompt=consent`
+    // still shows the screen (OIDC Core: the prompt MUST trigger
+    // the consent UI).
+    if client.skip_consent && prompt != Some("consent") {
         return issue_code_response(&passport, user_id, &client, &request, &scopes).await;
     }
     // Remembered consent skips the screen — unless the client asked
@@ -1782,18 +1798,12 @@ pub async fn oauth_metadata(passport: Inject<Passport>) -> laravel::Result<Respo
 /// responses.
 pub async fn userinfo(passport: Inject<Passport>, request: Request) -> laravel::Result<Response> {
     let Some(bearer) = request.bearer_token() else {
-        return Ok(no_store(oauth_error_code(
-            401,
-            "invalid_token",
-            "a bearer token is required",
-        )));
+        return Ok(bearer_unauthorized("a bearer token is required"));
     };
     let Some(token) = passport.validate_token(bearer).await? else {
-        return Ok(no_store(oauth_error_code(
-            401,
-            "invalid_token",
+        return Ok(bearer_unauthorized(
             "the token is unknown, revoked, or expired",
-        )));
+        ));
     };
     // A DPoP-bound token presented as a plain bearer token is
     // rejected: the binding only holds when a fresh proof for the
@@ -1801,7 +1811,7 @@ pub async fn userinfo(passport: Inject<Passport>, request: Request) -> laravel::
     // same check the DPoP middleware runs.
     if let Some(bound) = token.dpop_jkt.as_deref() {
         let proof = request.header("dpop").map(str::to_owned);
-        let error = passport
+        if let Some(error) = passport
             .validate_dpop_for_token(
                 bearer,
                 bound,
@@ -1810,8 +1820,9 @@ pub async fn userinfo(passport: Inject<Passport>, request: Request) -> laravel::
                 &request.url(),
             )
             .await
-            .err();
-        if let Some(message) = error {
+            .err()
+        {
+            let message = error.to_string();
             return Ok(no_store(
                 oauth_error_code(401, "invalid_dpop_proof", &message).with_header(
                     "www-authenticate",
@@ -1824,11 +1835,7 @@ pub async fn userinfo(passport: Inject<Passport>, request: Request) -> laravel::
     // first; then the `openid` scope is required (OIDC Core §5.3):
     // a token for another purpose must not get the user's profile.
     let Some(user_id) = token.user_id else {
-        return Ok(no_store(oauth_error_code(
-            401,
-            "invalid_token",
-            "the token acts for no user",
-        )));
+        return Ok(bearer_unauthorized("the token acts for no user"));
     };
     if !token.token_can("openid") {
         return Ok(no_store(oauth_error_code(
@@ -1840,11 +1847,9 @@ pub async fn userinfo(passport: Inject<Passport>, request: Request) -> laravel::
     // A deleted or suspended user makes the token unusable here,
     // the same check introspection runs.
     if !passport.user_valid(user_id).await {
-        return Ok(no_store(oauth_error_code(
-            401,
-            "invalid_token",
+        return Ok(bearer_unauthorized(
             "the user is no longer valid (deleted or suspended)",
-        )));
+        ));
     }
     let claims = passport.userinfo_claims_for(user_id).await;
     // Only claims for scopes the token carries are released (OIDC
@@ -2061,11 +2066,11 @@ pub struct LogoutQuery {
 /// RP-initiated logout (OIDC RP-Initiated Logout §2): validate the
 /// `id_token_hint` (signature, issuer, audience, expiry — it must
 /// be an ID token this server issued), revoke the user's tokens for
-/// that client, notify the client's back-channel logout URI
-/// (best-effort), then redirect to the registered
-/// `post_logout_redirect_uri` with `state`, or show the logged-out
-/// page (which renders front-channel logout iframes). An unknown
-/// `post_logout_redirect_uri` is rejected: the page is shown
+/// that client, end the OP session, notify the client's
+/// back-channel logout URI (best-effort), then redirect to the
+/// registered `post_logout_redirect_uri` with `state`, or show the
+/// logged-out page (which renders front-channel logout iframes). An
+/// unknown `post_logout_redirect_uri` is rejected: the page is shown
 /// instead, never a redirect to an unregistered URI.
 pub async fn logout(
     session: Session,
@@ -2098,6 +2103,13 @@ pub async fn logout(
                 serde_json::json!({}),
             )
             .await;
+        // End the OP session too: the user is signed out here, not
+        // just at the client — the next authorize request sends them
+        // to log in again. A failed invalidation is logged, never
+        // fatal: the tokens are already revoked.
+        if let Err(error) = session.invalidate() {
+            log::warn!("passport: could not invalidate the session on logout: {error}");
+        }
         // Back-channel logout (OIDC Back-Channel Logout §2.6):
         // POST the signed logout_token to the client's URI.
         // Best-effort, short timeout — a failed delivery is logged,
@@ -2456,11 +2468,14 @@ pub async fn register_update(
     };
     let redirect_uris = form.redirect_uris.as_deref().map(split_scopes);
     let mut client = match passport
-        .update_registered_client(
+        .update_registered_client_with_options(
             client.id,
             form.client_name,
             redirect_uris,
             form.token_endpoint_auth_method,
+            form.grant_types.as_deref().map(split_scopes),
+            form.response_types.as_deref().map(split_scopes),
+            form.scope.as_deref().map(split_scopes),
         )
         .await
     {
@@ -2727,13 +2742,14 @@ pub async fn admin_audit(
     }
     let (page, per_page) = admin_page(&query);
     let events = passport
-        .list_audit_events(
+        .list_audit_events_paged(
             crate::passport::AuditFilter {
                 event: query.event.clone(),
                 client_id: query.client_id,
                 user_id: query.user_id,
             },
             per_page,
+            (page - 1) * per_page,
         )
         .await?;
     Ok((

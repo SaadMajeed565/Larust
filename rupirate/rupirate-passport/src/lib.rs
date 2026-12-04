@@ -41,13 +41,15 @@
 //!
 //! // Attach `authenticate_with_passport` to the route; the handler
 //! // reads the validated token from the request extensions.
-//! pub async fn me(request: Request) -> String {
-//!     let token = request.extension::<AccessToken>().unwrap();
+//! pub async fn me(request: Request) -> laravel::Result<String> {
+//!     let Some(token) = request.extension::<AccessToken>() else {
+//!         laravel::abort!(401);
+//!     };
 //!     // A client-credentials token has no user: never read it as
 //!     // user 0. `Some(id)` is a user token, `None` is a client token.
 //!     match token.user_id {
-//!         Some(id) => format!("user {id}"),
-//!         None => format!("client {}", token.client_id),
+//!         Some(id) => Ok(format!("user {id}")),
+//!         None => Ok(format!("client {}", token.client_id)),
 //!     }
 //! }
 //! ```

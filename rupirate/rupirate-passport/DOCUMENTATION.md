@@ -91,7 +91,7 @@ $ laravel migrate
 ```
 
 This creates 13 tables in your app's database. The migration files live in the
-crate, under `database/migrations/`, 16 files, registered by the provider, so
+crate, under `database/migrations/`, 18 files, registered by the provider, so
 `laravel migrate` picks them up on its own. You don't copy them anywhere.
 
 Here is what lands in your database:
@@ -122,7 +122,7 @@ Now make a client. This is the app that will ask for tokens:
 ```console
 $ laravel passport:client --name "My App" --redirect https://app.example/callback
 Client ID: 1
-Client secret: hidden (pass --show-secret to print it)
+Client secret: hidden (pass --show-secret to display it at creation)
 ```
 
 You'll see a client id and a note that the secret is hidden. A row appears in
@@ -138,7 +138,8 @@ Passport signs ID tokens and JWTs with RS256. If you don't set a key, it makes
 an ephemeral RSA-2048 keypair the first time it needs one, and that key
 changes every time the server restarts, which kills every outstanding ID token.
 So set one for anything beyond local development. Make one with `openssl
-genpkey`, which writes PKCS#8, the only format Passport accepts:
+genpkey`, which writes PKCS#8 (PKCS#1 also works — `openssl genrsa` writes
+that):
 
 ```console
 $ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out private-key.pem
@@ -690,11 +691,11 @@ https://auth.example.com/oauth/logout
   &state=STATE
 ```
 
-The server checks the `id_token_hint`, revokes the tokens for that session.
-Their rows in `oauth_access_tokens` and `oauth_refresh_tokens` get marked
-revoked, and it redirects to `post_logout_redirect_uri`, but only if that URI is
-registered for the client. See [Logout](#logout) for front-channel and
-back-channel logout.
+The server checks the `id_token_hint`, revokes all of the user's tokens for
+that client, and ends the OP session. Their rows in `oauth_access_tokens` and
+`oauth_refresh_tokens` get marked revoked, and it redirects to
+`post_logout_redirect_uri`, but only if that URI is registered for the client.
+See [Logout](#logout) for front-channel and back-channel logout.
 
 ## Mobile app or SPA
 
@@ -1196,9 +1197,10 @@ A proof is a JWT with a header and claims the server checks:
 - Header: `typ` must be exactly `"dpop+jwt"`, `alg` must be `RS256` or `ES256`
   (and match the key type, EC must be P-256), and `jwk` must carry the public
   key, with no private-key members in it.
-- Claims: `htm` is the HTTP method, `htu` is the full request URL, `iat` is
-  when the proof was made, and `jti` is a random id used once. All four are
-  required. `htm` and `htu` must match the request exactly. `iat` must be
+- Claims: `htm` is the HTTP method, `htu` is the request URL without query
+  string or fragment, `iat` is when the proof was made, and `jti` is a random
+  id used once. All four are required. `htm` and `htu` must match the request
+  exactly. `iat` must be
   within 300 seconds in the past and 60 seconds in the future. A `jti` used
   twice gets turned away.
 - `ath` is the hash of the access token, and it is only for resource requests.
@@ -1482,10 +1484,11 @@ https://auth.example.com/oauth/logout
   &state=STATE
 ```
 
-The server checks the `id_token_hint`, marks the tokens for that session
-revoked in `oauth_access_tokens` and `oauth_refresh_tokens`, and redirects to
-`post_logout_redirect_uri`, but only if that URI is registered for the client.
-An unregistered URI is ignored and the user lands on a plain confirmation page.
+The server checks the `id_token_hint`, marks all of the user's tokens for
+that client revoked in `oauth_access_tokens` and `oauth_refresh_tokens`, ends
+the OP session, and redirects to `post_logout_redirect_uri`, but only if that
+URI is registered for the client. An unregistered URI is ignored and the user
+lands on a plain confirmation page.
 
 ### Front-channel logout
 
@@ -1685,7 +1688,8 @@ client through it. Use the service methods (`create_client`,
 ### The audit trail
 
 Every important event goes into `oauth_audit_log`: client created, token
-issued, token revoked, consent given, consent revoked, family revoked on reuse.
+issued, token revoked, consent given, consent revoked, family revoked on reuse,
+client revoked, token family revoked, and all of a user's tokens revoked.
 Read it from code:
 
 ```rust
@@ -1694,7 +1698,7 @@ use rupirate_passport::AuditFilter;
 let events = passport
     .list_audit_events(
         AuditFilter {
-            event: Some("token.reuse".into()),
+            event: Some("refresh_reuse_detected".into()),
             client_id: None,
             user_id: Some(42),
         },
@@ -1897,11 +1901,11 @@ Everything below is set in your app's config or an environment variable.
 | `personal_token_minutes` | `PASSPORT_PERSONAL_TOKEN_MINUTES` | `525600` | Personal access token lifetime, minutes (1 year) |
 | `scopes` | `PASSPORT_SCOPES` | empty | Scopes tokens may carry, comma-separated; empty means no scopes |
 | `pkce_mode` | `PASSPORT_PKCE_MODE` | `"public"` | Which clients must use PKCE: `public`, `all`, or `off` |
-| `refresh_reuse_grace_seconds` | `PASSPORT_REFRESH_REUSE_GRACE_SECONDS` | `10` | Grace window where presenting a rotated refresh token returns the already-issued pair instead of revoking the family; `0` means strict |
+| `refresh_reuse_grace_seconds` | `PASSPORT_REFRESH_REUSE_GRACE_SECONDS` | `10` | Grace window where presenting a rotated refresh token rotates from the successor and issues a fresh pair instead of revoking the family; `0` means strict |
 | `refresh_reuse_revokes_family` | `PASSPORT_REFRESH_REUSE_REVOKES_FAMILY` | `true` | Whether rotated-refresh-token reuse revokes the whole family |
 | `token_rate_limit_per_minute` | `PASSPORT_TOKEN_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute; `0` disables it (see [Security](#security) for how the limit is keyed) |
 | `issuer` | `PASSPORT_ISSUER` | `"http://localhost:8000"` | Issuer (`iss`) of ID and JWT access tokens, and the discovery base URL; set it to your app's base URL in production |
-| `jwt_private_key_pem` | `PASSPORT_JWT_PRIVATE_KEY_PEM` | empty | PEM of the RSA private key (PKCS#8 only) signing ID tokens and JWT access tokens; empty means an ephemeral keypair |
+| `jwt_private_key_pem` | `PASSPORT_JWT_PRIVATE_KEY_PEM` | empty | PEM of the RSA private key (PKCS#8 or PKCS#1) signing ID tokens and JWT access tokens; empty means an ephemeral keypair |
 | `jwt_public_key_pem` | `PASSPORT_JWT_PUBLIC_KEY_PEM` | empty | PEM of the RSA public key verifying tokens; only needed when the private key lives somewhere else |
 | `jwt_additional_public_keys_pem` | `PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM` | empty | Extra RSA public keys for rotation, as a JSON array of PEM strings or PEM blocks joined with newlines; published in the JWKS |
 | `secret_encryption_key` | `PASSPORT_SECRET_ENCRYPTION_KEY` | empty | Base64 32-byte key encrypting client secrets at rest (AES-256-GCM) so `client_secret_jwt` can use the raw secret as its HMAC key; empty means SHA-256 hashes and `client_secret_jwt` is not advertised |

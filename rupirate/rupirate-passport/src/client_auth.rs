@@ -37,6 +37,11 @@ pub const CLIENT_ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-
 /// with an expiration time that is unreasonably far in the future").
 const MAX_ASSERTION_LIFETIME_SECONDS: i64 = 300;
 
+/// How far in the future a client assertion's `iat` may be, for
+/// clock skew: 60 seconds — the same window DPoP allows for a
+/// future `iat` (see `DPOP_IAT_FUTURE_SECONDS`).
+const MAX_ASSERTION_IAT_FUTURE_SECONDS: i64 = 60;
+
 fn invalid(message: impl Into<String>) -> PassportError {
     log::warn!("passport: client assertion rejected: {}", message.into());
     PassportError::InvalidClient
@@ -115,10 +120,25 @@ impl Passport {
             return Err(invalid("the client assertion has expired"));
         }
         if let Some(iat) = claims.get("iat").and_then(Value::as_i64) {
-            if exp - iat > MAX_ASSERTION_LIFETIME_SECONDS {
+            // `checked_sub`: `iat` is attacker-controlled and read
+            // before the signature is verified, so a hostile value
+            // must not panic a debug build. An overflow means the
+            // lifetime is astronomically longer than 5 minutes, so
+            // it is a rejection, not a pass.
+            if exp
+                .checked_sub(iat)
+                .is_none_or(|lived| lived > MAX_ASSERTION_LIFETIME_SECONDS)
+            {
                 return Err(invalid("the client assertion lives longer than 5 minutes"));
             }
-        } else if exp - now > MAX_ASSERTION_LIFETIME_SECONDS {
+            // `jsonwebtoken`'s `Validation` never checks `iat` (it
+            // validates `exp` and `nbf` only), so an assertion made
+            // in the future would otherwise verify: reject one
+            // beyond the clock-skew allowance.
+            if iat > now.saturating_add(MAX_ASSERTION_IAT_FUTURE_SECONDS) {
+                return Err(invalid("the client assertion's iat is in the future"));
+            }
+        } else if exp.saturating_sub(now) > MAX_ASSERTION_LIFETIME_SECONDS {
             return Err(invalid("the client assertion lives longer than 5 minutes"));
         }
         let jti = claims

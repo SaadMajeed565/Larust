@@ -257,9 +257,16 @@ impl JwtVerifier {
             validation.validate_aud = self.audience.is_some();
             if let Some(issuer) = self.issuer.as_deref() {
                 validation.set_issuer(&[issuer]);
+                // `jsonwebtoken` only checks `iss` when the token
+                // carries one: without this, a token with NO `iss`
+                // passes a configured issuer check.
+                validation.required_spec_claims.insert("iss".to_owned());
             }
             if let Some(audience) = self.audience.as_deref() {
                 validation.set_audience(&[audience]);
+                // Same for `aud`: a token with no audience must not
+                // pass a configured audience check.
+                validation.required_spec_claims.insert("aud".to_owned());
             }
             match jsonwebtoken::decode::<T>(token, key, &validation) {
                 Ok(data) => return Ok(data.claims),

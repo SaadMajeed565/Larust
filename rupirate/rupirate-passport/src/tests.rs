@@ -314,6 +314,26 @@ fn jwt_sign_and_verify_round_trip() {
     assert_eq!(decoded, claims);
 }
 
+/// Fix R: `verify_jwt` with a configured issuer rejects a token
+/// that carries no `iss` claim at all.
+#[test]
+fn jwt_rejects_a_token_with_no_issuer_when_one_is_configured() {
+    use serde::{Deserialize, Serialize};
+    #[derive(Debug, Serialize, Deserialize, PartialEq)]
+    struct Claims {
+        sub: String,
+        exp: i64,
+    }
+    let keys = test_keys();
+    let claims = Claims {
+        sub: "7".to_string(),
+        exp: 9_999_999_999,
+    };
+    let token = sign_jwt(keys, &claims).expect("signing works");
+    let result: Result<Claims, _> = verify_jwt(keys, &token, Some("http://localhost:8000"));
+    assert!(result.is_err());
+}
+
 #[test]
 fn jwt_rejects_a_tampered_token_and_a_wrong_key() {
     use serde::{Deserialize, Serialize};

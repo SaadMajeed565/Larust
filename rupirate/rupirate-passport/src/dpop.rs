@@ -21,9 +21,9 @@
 //! hash of the authorization code, and it is NOT checked at the
 //! token endpoint: the RFC binds the authorization code to the key
 //! with the `dpop_jkt` authorize parameter (§10) instead, which
-//! this crate does not yet implement (see the README's DPoP
-//! section). At the token endpoint a proof carries only `jti`,
-//! `htm`, `htu`, and `iat`.
+//! this crate implements (see DOCUMENTATION.md's DPoP section). At
+//! the token endpoint a proof carries only `jti`, `htm`, `htu`, and
+//! `iat`.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
@@ -288,8 +288,8 @@ impl Passport {
     /// the proof must be for this request (method and URL), its
     /// `ath` must be the hash of the token, and its key thumbprint
     /// must match the token's bound `cnf.jkt`. Call only when the
-    /// token is DPoP-bound. Returns the validated proof, or an
-    /// error message. Shared by the DPoP middleware and by
+    /// token is DPoP-bound. Returns the validated proof, or a
+    /// `PassportError`. Shared by the DPoP middleware and by
     /// UserInfo, which both reject a DPoP-bound token presented
     /// without a valid proof.
     pub(crate) async fn validate_dpop_for_token(
@@ -299,17 +299,18 @@ impl Passport {
         proof: Option<&str>,
         method: &str,
         url: &str,
-    ) -> Result<DpopProof, String> {
+    ) -> Result<DpopProof, PassportError> {
         let Some(proof) = proof else {
-            return Err("a DPoP proof is required".to_string());
+            return Err(invalid("a DPoP proof is required"));
         };
         let expected_ath = dpop_hash(token);
         let validated = self
             .validate_dpop_proof(proof, method, url, Some(&expected_ath))
-            .await
-            .map_err(|error| error.to_string())?;
+            .await?;
         if validated.jkt != bound_jkt {
-            return Err("the DPoP proof's key is not the key the token is bound to".to_string());
+            return Err(invalid(
+                "the DPoP proof's key is not the key the token is bound to",
+            ));
         }
         Ok(validated)
     }

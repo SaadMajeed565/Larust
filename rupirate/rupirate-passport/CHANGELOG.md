@@ -98,6 +98,13 @@ work; the new features are documented in README.md.
 
 ### Fixed
 
+- **Client-assertion `iat` overflow.** `client_auth.rs` read the
+  attacker-controlled `iat` before verifying the signature and
+  computed `exp - iat` with plain subtraction: `iat = i64::MIN`
+  overflowed (a panic in a debug build, a wrap in release). Now
+  `checked_sub` (overflow is a rejection) with `saturating_sub` for
+  the sibling check (commit a09be8b). Regression test
+  `client_assertion_min_iat_is_rejected_not_a_panic`.
 - **Doctest.** The `acting_as` doctest now imports
   `laravel::testing::MakesHttpRequests`, so the doc example
   compiles.
@@ -257,7 +264,7 @@ still the default, every new behaviour opt-in or additive.
   token.
 - **Session management + step-up auth (OIDC).** `GET
   /oauth/check_session` (the `postMessage` iframe; the session-state
-  formula omits the RP salt — see the README), `prompt`
+  formula omits the RP salt), `prompt`
   (`none`/`login`/`consent`/`select_account`), `max_age`, and
   `acr_values` with the `with_auth_context_claims` hook.
 - **Pairwise subject identifiers (OIDC).** `subject_type`
@@ -281,8 +288,7 @@ still the default, every new behaviour opt-in or additive.
 - **JARM (JWT-secured authorization response mode).** `response_mode`
   `jwt` / `query.jwt` / `form_post.jwt` / `fragment.jwt` return a
   signed RS256 JWT carrying the code/state instead of query
-  parameters. See the README's FAPI 2.0 section for the precise
-  compliance picture — full FAPI 2.0 compliance is NOT claimed.
+  parameters. Full FAPI 2.0 compliance is NOT claimed.
 - **CIBA (OIDC Client Initiated Backchannel Authentication).**
   `POST /oauth/bc-authorize` + the `urn:openid:params:grant-type:ciba`
   grant, with the app-provided `with_ciba_authenticator` hook
@@ -470,7 +476,8 @@ pre-release crate, so no version bump accompanies them.
   send an `S256` challenge at authorize; a missing challenge,
   `plain`, or an unknown method is refused. `plain` is rejected
   everywhere. `pkce_mode` (`public` / `all` / `off`) controls the
-  requirement; there is no per-client opt-out.
+  requirement; a per-client `pkce_required` column (migration
+  000007) overrides the server default.
 - **Session re-validated on authorize (High).** The authorize routes
   run behind the framework's `Authenticate` middleware, so a
   session invalidated after login cannot authorize. Guests are sent

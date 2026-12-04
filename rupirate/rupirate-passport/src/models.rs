@@ -225,7 +225,7 @@ impl AccessToken {
 pub struct TokenPair {
     /// The bearer token.
     pub access_token: String,
-    /// Always `Bearer`.
+    /// `Bearer` for a bearer token, `DPoP` for a DPoP-bound token.
     pub token_type: String,
     /// Seconds until the access token expires.
     pub expires_in: u64,

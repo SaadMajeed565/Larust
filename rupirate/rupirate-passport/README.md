@@ -15,7 +15,7 @@ Add the crate to your app:
 rupirate-passport = { path = "../rupirate/rupirate-passport" }
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local checkout of <https://github.com/SaadMajeed565/Larust> with the path dependency above. The path is relative to your app's `Cargo.toml`. A crates.io release comes only after the planned brand rename. Until then the crate names will change, so do not publish anything that depends on them. Version, edition, and license are inherited from the workspace: publish from the workspace root, or set them explicitly in `Cargo.toml` for a standalone copy.
+> **Not on crates.io yet.** These crates are not published, so install from a local checkout of <https://github.com/SaadMajeed565/Larust> with the path dependency above. The path is relative to your app's `Cargo.toml`. A crates.io release comes only after the planned brand rename. Until then the crate names will change, so do not publish anything that depends on them. Version, edition, and license are set in this crate's `Cargo.toml`, so it publishes standalone with `cargo publish`.
 
 Register the provider:
 
@@ -36,7 +36,7 @@ First, create a client for Server 2:
 ```console
 $ laravel passport:client --name "My App" --redirect https://app.example/callback
 Client ID: 1
-Client secret: hidden (pass --show-secret to print it)
+Client secret: hidden (pass --show-secret to display it at creation)
 ```
 
 The secret is shown once. It is never stored in plaintext. With no encryption key it is stored as a SHA-256 hash. With `secret_encryption_key` set it is stored AES-256-GCM-encrypted, so `client_secret_jwt` can use it.
