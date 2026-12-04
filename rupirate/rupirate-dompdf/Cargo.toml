@@ -3,7 +3,7 @@ name = "rupirate-dompdf"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/SaadMajeed565/Larust"
+repository = "https://github.com/SaadMajeed565/rupirate"
 description = "PDFs from HTML for Laravel Rust, in the spirit of barryvdh/laravel-dompdf — rendered with printpdf, no browser and no Chrome."
 keywords = ["laravel", "laravel-rust", "pdf", "dompdf", "html"]
 

@@ -3,7 +3,7 @@ name = "rupirate-cashier"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/SaadMajeed565/Larust"
+repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Subscriptions and billing for Laravel Rust: a fluent wrapper over the Stripe HTTP API (customers, subscriptions, checkout, billing portal, invoices) plus verified Stripe webhooks that dispatch framework events."
 keywords = ["laravel", "laravel-rust", "stripe", "billing", "subscriptions"]
 
