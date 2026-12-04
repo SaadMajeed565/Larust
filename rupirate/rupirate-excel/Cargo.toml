@@ -3,7 +3,7 @@ name = "rupirate-excel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/SaadMajeed565/Larust"
+repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Spreadsheet import/export for Laravel Rust: CSV + XLSX read/write, chunked imports, row mapping (maatwebsite/excel for Rust)."
 keywords = ["laravel", "laravel-rust", "excel", "spreadsheet", "csv"]
 

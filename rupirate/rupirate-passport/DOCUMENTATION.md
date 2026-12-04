@@ -58,10 +58,10 @@ Add the crate to your app's `Cargo.toml` from crates.io:
 
 ```toml
 [dependencies]
-rupirate-passport = "0.1.2"
+rupirate-passport = "0.1.3"
 ```
 
-Or, from a local checkout of <https://github.com/SaadMajeed565/Larust>, use the path dependency:
+Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>, use the path dependency:
 
 ```toml
 [dependencies]
@@ -2254,9 +2254,5 @@ take the place of the PHP callbacks.
 
 ## Upgrade
 
-The crate is named `rupirate-passport` today, and it is on crates.io.
-Install it with `rupirate-passport = "0.1.2"`.
-
-The planned brand rename will change the crate name and the `rupirate_passport`
-module path. The API won't change, only the name. When the rename lands,
-update your `Cargo.toml` and your `use` statements.
+The crate is named `rupirate-passport`, and it is on crates.io.
+Install it with `rupirate-passport = "0.1.3"`.

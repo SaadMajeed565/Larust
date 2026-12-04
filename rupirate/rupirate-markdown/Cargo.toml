@@ -3,7 +3,7 @@ name = "rupirate-markdown"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/SaadMajeed565/Larust"
+repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Markdown to HTML rendering, for Laravel Rust. A port of spatie/laravel-markdown."
 keywords = ["laravel", "laravel-rust"]
 

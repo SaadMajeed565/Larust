@@ -3,7 +3,7 @@ name = "rupirate-image-optimizer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/SaadMajeed565/Larust"
+repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Optimize images via CLI tools (jpegoptim, pngquant, gifsicle, svgo)."
 
 [lib]
