@@ -1,5 +1,4 @@
 use laravel::http::client;
-use laravel::testing::MakesHttpRequests;
 use laravel::Application;
 use rupirate_analytics::{Analytics, AnalyticsPeriod, AnalyticsServiceProvider};
 use serde_json::json;

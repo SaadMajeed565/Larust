@@ -29,6 +29,7 @@
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::Value as Json;
 use sha2::Sha256;
+use subtle::ConstantTimeEq;
 
 use crate::models::{CheckoutSession, Customer, Invoice, Subscription};
 
@@ -193,16 +194,12 @@ pub fn verify_signature(
 }
 
 /// Compare two byte strings without leaking, through timing, where they
-/// first differ.
+/// first differ. Delegates to the `subtle` crate: equal-length inputs
+/// are compared in constant time, and a length mismatch returns `false`
+/// (lengths are not secret here — the expected value is a fixed-length
+/// HMAC, so the old hand-rolled copy behaved the same way).
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (left, right) in left.iter().zip(right.iter()) {
-        diff |= left ^ right;
-    }
-    diff == 0
+    left.ct_eq(right).unwrap_u8() == 1
 }
 
 /// Verify `payload` against `header` with `secret`, then parse it into an
@@ -309,5 +306,19 @@ mod tests {
         assert_eq!(hex_decode("00ffAB").unwrap(), [0, 255, 171]);
         assert!(hex_decode("0").is_err());
         assert!(hex_decode("zz").is_err());
+    }
+
+    #[test]
+    fn signature_comparison_is_constant_time_and_full_length() {
+        // The `subtle`-backed comparison must behave like the old
+        // hand-rolled copy: equal inputs match, any differing byte
+        // (first or last) rejects, and a length mismatch rejects.
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(constant_time_eq(b"", b""));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"xbc"));
+        assert!(!constant_time_eq(b"abc", b"ab"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+        assert!(!constant_time_eq(b"", b"a"));
     }
 }

@@ -7,6 +7,9 @@
 //!
 //! ```rust
 //! use rupirate_crawler::{Crawler, CrawlReport, Observer, Page};
+//! use std::io::{Read, Write};
+//! use std::net::TcpListener;
+//! use std::thread;
 //!
 //! struct Collector(Vec<String>);
 //!
@@ -16,12 +19,30 @@
 //!     }
 //! }
 //!
+//! // A one-page site on localhost. The crawler blocks non-public hosts by
+//! // default (SSRF protection), so a local test server opts in explicitly.
+//! let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+//! let port = listener.local_addr().unwrap().port();
+//! thread::spawn(move || {
+//!     if let Ok((mut stream, _)) = listener.accept() {
+//!         let mut buf = [0u8; 1024];
+//!         let _ = stream.read(&mut buf);
+//!         let body = "<p>hello</p>";
+//!         let _ = stream.write_all(
+//!             format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}", body.len(), body)
+//!                 .as_bytes(),
+//!         );
+//!     }
+//! });
+//!
 //! let mut seen = Collector(vec![]);
 //! let report: CrawlReport = Crawler::new()
+//!     .allow_private_hosts(true)
 //!     .max_pages(1)
-//!     .crawl("https://example.com", &mut seen)
+//!     .crawl(&format!("http://127.0.0.1:{port}/"), &mut seen)
 //!     .unwrap();
 //! assert_eq!(report.pages_crawled, 1);
+//! assert_eq!(seen.0.len(), 1);
 //! ```
 
 use regex::Regex;
@@ -285,7 +306,7 @@ impl Crawler {
     fn fetch(&self, client: &reqwest::blocking::Client, url: &Url) -> Result<Page, CrawlerError> {
         // Discovered links are checked here too, not just the start URL.
         self.check_host(url)?;
-        let mut response =
+        let response =
             client
                 .get(url.clone())
                 .send()
@@ -485,29 +506,27 @@ mod tests {
         );
         let handle = thread::spawn(move || {
             // Serve up to 3 requests, then stop.
-            for stream in listener.incoming().take(3) {
-                if let Ok(mut stream) = stream {
-                    let mut buf = [0u8; 4096];
-                    let n = stream.read(&mut buf).unwrap_or(0);
-                    let request = String::from_utf8_lossy(&buf[..n]);
-                    let path = request
-                        .split_whitespace()
-                        .nth(1)
-                        .unwrap_or("/")
-                        .split('?')
-                        .next()
-                        .unwrap_or("/")
-                        .to_string();
-                    let (status, body) = match pages.get(&path) {
-                        Some(body) => ("200 OK", body.clone()),
-                        None => ("404 Not Found", "not found".to_string()),
-                    };
-                    let response = format!(
-                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                    let _ = stream.write_all(response.as_bytes());
-                }
+            for mut stream in listener.incoming().take(3).flatten() {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]);
+                let path = request
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/")
+                    .split('?')
+                    .next()
+                    .unwrap_or("/")
+                    .to_string();
+                let (status, body) = match pages.get(&path) {
+                    Some(body) => ("200 OK", body.clone()),
+                    None => ("404 Not Found", "not found".to_string()),
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
             }
         });
         (port, handle)

@@ -513,10 +513,17 @@ fn host_is_blocked(host: &str) -> bool {
         return true;
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return ip.is_loopback()
-            || ip.is_private()
-            || ip.is_link_local()
-            || ip.is_unspecified()
+        if ip.is_loopback() || ip.is_unspecified() {
+            return true;
+        }
+        // `is_private` / `is_link_local` exist only on `Ipv4Addr`, not on the
+        // `IpAddr` enum, so match on the variant and use the per-family
+        // equivalents (unique-local / unicast link-local for IPv6).
+        let non_public = match ip {
+            IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+            IpAddr::V6(v6) => v6.is_unique_local() || v6.is_unicast_link_local(),
+        };
+        return non_public
             || ip == IpAddr::V4(std::net::Ipv4Addr::new(169, 254, 169, 254));
     }
     false
@@ -526,14 +533,29 @@ fn canonicalize_output_path(path: &Path) -> Result<PathBuf, BrowsershotError> {
     if path.exists() {
         return path.canonicalize().map_err(BrowsershotError::from);
     }
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        let canon_parent = parent.canonicalize()?;
-        Ok(canon_parent.join(
-            path.file_name().unwrap_or(std::ffi::OsStr::new("")),
-        ))
-    } else {
-        Ok(path.to_path_buf())
+    // Output files usually do not exist yet, and their parent directory may
+    // not either. Canonicalizing the (missing) parent directly fails with an
+    // I/O error, which masked the confinement check below (an escaping path
+    // then surfaced as `Io`, not `OutputPathEscape`) and broke legitimate
+    // outputs under a not-yet-created subdirectory. Walk up to the nearest
+    // existing ancestor, canonicalize that, and re-append the missing tail.
+    let mut missing: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut ancestor = path;
+    while !ancestor.exists() {
+        match ancestor.file_name() {
+            Some(name) => missing.push(name),
+            None => break,
+        }
+        match ancestor.parent() {
+            Some(p) if !p.as_os_str().is_empty() => ancestor = p,
+            _ => break,
+        }
     }
+    let mut canon = ancestor.canonicalize().map_err(BrowsershotError::from)?;
+    for component in missing.iter().rev() {
+        canon.push(component);
+    }
+    Ok(canon)
 }
 
 fn urlencode(input: &str) -> String {
@@ -718,7 +740,7 @@ mod tests {
         let err = Browsershot::url("https://example.com")
             .confine_output_to(&base)
             .chrome_binary("definitely-not-a-real-chrome-binary-xyz")
-            .screenshot(&outside.join("shot.png"))
+            .screenshot(outside.join("shot.png"))
             .unwrap_err();
         let _ = std::fs::remove_dir_all(&base);
         assert!(matches!(

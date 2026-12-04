@@ -7,7 +7,7 @@ use crate::backup::Backup;
 #[laravel::console::command("backup:run")]
 pub async fn run_backup(console: &mut Console, backup: Inject<Backup>) -> laravel::Result<()> {
     let result = backup.run()?;
-    console.line(&format!(
+    console.line(format!(
         "Backup complete: {} ({} files, {} bytes).",
         result.path.display(),
         result.files,
@@ -20,7 +20,7 @@ pub async fn run_backup(console: &mut Console, backup: Inject<Backup>) -> larave
 #[laravel::console::command("backup:clean")]
 pub async fn clean_backups(console: &mut Console, backup: Inject<Backup>) -> laravel::Result<()> {
     let removed = backup.clean()?;
-    console.line(&format!(
+    console.line(format!(
         "Deleted {removed} old backups (older than {} days).",
         backup.keep_days()
     ));
@@ -35,7 +35,7 @@ pub async fn list_backups(console: &mut Console, backup: Inject<Backup>) -> lara
         console.line("No backups found.");
     }
     for b in backups {
-        console.line(&format!("{} ({} bytes)", b.path.display(), b.size_bytes));
+        console.line(format!("{} ({} bytes)", b.path.display(), b.size_bytes));
     }
     Ok(())
 }
