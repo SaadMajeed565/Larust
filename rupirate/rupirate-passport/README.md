@@ -8,14 +8,21 @@ The full guide, with every flow walked through step by step, is in [DOCUMENTATIO
 
 ## Install
 
-Add the crate to your app:
+Add the crate to your app from crates.io:
 
 ```toml
 [dependencies]
-rupirate-passport = { path = "../rupirate/rupirate-passport" }
+rupirate-passport = "0.1.2"
 ```
 
-> **On crates.io.** Install with `rupirate-passport = "0.1.1"`, or from a local checkout of <https://github.com/SaadMajeed565/Larust> with the path dependency above. The path is relative to your app's `Cargo.toml`. A brand rename is still planned, so the crate name may change in a future release. Version, edition, and license are set in this crate's `Cargo.toml`, so it publishes standalone with `cargo publish`.
+Or, from a local checkout of <https://github.com/SaadMajeed565/Larust>, use the path dependency:
+
+```toml
+[dependencies]
+rupirate-passport = { path = "../rupirate-passport" }
+```
+
+The path is relative to your app's `Cargo.toml`. A brand rename is still planned, so the crate name may change in a future release. Version, edition, and license are set in this crate's `Cargo.toml`, so it publishes standalone with `cargo publish`.
 
 Register the provider:
 

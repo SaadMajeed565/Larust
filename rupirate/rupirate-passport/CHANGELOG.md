@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 — 2026-12-04
+
+- Install docs: the README and the guide now show both install ways, each as its own code block — from crates.io (`rupirate-passport = "0.1.2"`) and from a local checkout (`rupirate-passport = { path = "../rupirate-passport" }`). No code changed.
+
 ## 0.1.1 — 2026-12-04
 
 - README: the DOCUMENTATION.md links now point at the absolute GitHub URL, so they resolve on crates.io as well as on GitHub. The install note now says the crate is on crates.io.

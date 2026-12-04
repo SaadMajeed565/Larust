@@ -50,22 +50,25 @@ user's password. Users sign in through Server 1's own login page, and
 Passport only ever sees the session that login made. There is no password
 grant, by design.
 
-> **Not on crates.io yet.** Install from a path dependency, see
-> [Upgrade](#upgrade).
-
 ## Installation
 
 ### Add the dependency
 
-Add the crate to your app's `Cargo.toml`:
+Add the crate to your app's `Cargo.toml` from crates.io:
 
 ```toml
 [dependencies]
-rupirate-passport = { path = "../rupirate/rupirate-passport" }
+rupirate-passport = "0.1.2"
 ```
 
-The path is relative to your app's `Cargo.toml`. Run `cargo build` and the
-crate is in your app.
+Or, from a local checkout of <https://github.com/SaadMajeed565/Larust>, use the path dependency:
+
+```toml
+[dependencies]
+rupirate-passport = { path = "../rupirate-passport" }
+```
+
+The path is relative to your app's `Cargo.toml`. Run `cargo build` and the crate is in your app.
 
 ### Register the provider
 
@@ -2251,9 +2254,8 @@ take the place of the PHP callbacks.
 
 ## Upgrade
 
-The crate is named `rupirate-passport` today. Install it from a local checkout
-of <https://github.com/SaadMajeed565/Larust> with a path dependency. Do not
-publish anything that depends on it yet.
+The crate is named `rupirate-passport` today, and it is on crates.io.
+Install it with `rupirate-passport = "0.1.2"`.
 
 The planned brand rename will change the crate name and the `rupirate_passport`
 module path. The API won't change, only the name. When the rename lands,
