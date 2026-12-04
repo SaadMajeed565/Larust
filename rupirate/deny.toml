@@ -16,8 +16,76 @@
 # If a new dependency introduces a license not on this list, `cargo deny
 # check licenses` will fail loudly — add it here only after a human has
 # checked it is compatible with MIT distribution.
+#
+# Phase 0.5 W2 (2026-12-03): strengthened beyond licenses. The advisories
+# section is explicit (was implicit defaults) and NO advisory is ignored:
+# `cargo deny check` currently FAILS on three open advisories (see below)
+# and that failure is the signal, not noise — do not silence it with an
+# ignore entry. Fix the crates instead:
+# - RUSTSEC-2026-0628 (calamine 0.38.0, high DoS) — fix: upgrade to
+#   calamine >= 0.39.0 (rupirate-excel, rupirate-simple-excel).
+# - RUSTSEC-2026-0187 (lopdf 0.35.0, high stack overflow) — fix: upgrade
+#   to lopdf >= 0.42.0, via printpdf (rupirate-dompdf). No fixed printpdf
+#   release may exist yet; check before upgrading.
+# - RUSTSEC-2026-0543 (chrono 0.4.45, unmaintained, no fix available) —
+#   fix: migrate off chrono (deferred follow-up from Phase 0.5).
+# Until those land, `cargo deny check` and the CI deny step stay red.
+
+[advisories]
+# Any vulnerability / unsoundness / unmaintained crate fails the check.
+# (cargo-deny 0.22 removed the old lint-level keys — `vulnerability`,
+# `notice`, `copyleft`, `default` no longer exist; vulnerabilities fail
+# by default and unknown licences fail by default. `unmaintained` and
+# `unsound` take a scope, not a level.)
+# Scope is "workspace" (direct dependencies of our crates), NOT "all":
+# "all" was tested 2026-12-03 and adds 8 more errors for transitive-only
+# unmaintained/unsound crates with no fixed upgrade available (kuchiki,
+# paste, proc-macro-error, fxhash, ttf-parser x2, rustybuzz, rand 0.7.3
+# unsound) — unactionable noise that would keep CI red forever. The
+# "workspace" scope still catches the actionable one: chrono 0.4.45
+# (direct dep of 7 crates) is unmaintained, and its migration is the
+# deferred follow-up. Vulnerabilities are still checked for ALL crates
+# regardless of this scope (calamine + lopdf below are transitive).
+unmaintained = "workspace"
+unsound = "workspace"
+# Notices and yanked crates warn only: yanked is warn because a yanked
+# transitive dep we cannot bump yet must not block unrelated work, and
+# notices are informational by definition.
+yanked = "warn"
+# Deliberately no `ignore` entries (see header).
+
+[bans]
+# Duplicate versions of the same crate warn (55 warnings at present, all
+# from transitive deps such as aes 0.8.4/0.9.4 via lopdf/printpdf vs
+# laravel-rust-core). Warn, not deny: deduping them is a dependency
+# upgrade project, not a CI gate.
+multiple-versions = "warn"
+# No wildcard version requirements anywhere in the workspace (verified
+# 2026-12-03); keep it that way.
+wildcards = "deny"
+# Highlight every duplicate version in diagnostics, not just the lowest.
+highlight = "all"
+# No crate is banned outright yet. Add `deny = [{ name = "..." }]` here
+# (with a comment stating why) when a crate must be excluded.
+
+[sources]
+# Unknown registries / git sources fail: the tree must come from crates.io.
+unknown-registry = "deny"
+unknown-git = "deny"
+# crates.io is the only registry in Cargo.lock (710 entries, verified
+# 2026-12-03); no git dependencies exist, so no git source is allowed.
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
 
 [licenses]
+# Default-deny: any license not on the allowlist fails, including
+# copyleft licences (GPL/AGPL/LGPL standalone) — the allowlist is the
+# only way a licence enters the tree. (cargo-deny 0.22 hard-codes this;
+# the old `copyleft` / `default` keys were removed.)
+confidence-threshold = 0.8
+# Warn if an allowlisted licence stops being used, so the list stays
+# tight. All 18 entries below are currently used (verified 2026-12-03).
+unused-allowed-license = "warn"
 allow = [
     "0BSD",
     "Apache-2.0",

@@ -1,0 +1,22 @@
+# Workspace clippy configuration for the rupirate workspace.
+#
+# Deliberately minimal: `cargo clippy --workspace --all-targets -- -D warnings`
+# is already green, and any new lint added here must not instantly fail the
+# tree. These two thresholds pin the clippy defaults the code was written
+# against, so a future clippy default change cannot silently fail CI.
+#
+# Deliberately NOT set:
+# - `msrv`: the workspace's minimum supported Rust version is not
+#   established anywhere (laravel-rust 0.1.4 states none); guessing one
+#   would silently suppress or enable version-gated lints.
+# - `disallowed-methods` / `disallowed-types`: no method or type is banned
+#   workspace-wide yet; per-crate bans belong in that crate's own review
+#   (Step A red-team passes), not here.
+# - `allow-unwrap-in-tests`, `doc-valid-idents`, pedantic/nursery lints:
+#   none of those lints are enabled, so the knobs would be dead config.
+#   If a later phase enables `clippy::pedantic` or `unwrap_used`, add the
+#   matching knob here and re-verify with a full clippy run.
+# - `[workspace.lints]` in Cargo.toml: out of scope for this file; the
+#   `-D warnings` flag in CI is the enforcement point.
+cognitive-complexity-threshold = 25
+too-many-arguments-threshold = 7
