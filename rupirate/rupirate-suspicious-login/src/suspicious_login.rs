@@ -78,8 +78,6 @@ pub fn parse_device(user_agent: &str) -> String {
         "Chrome"
     } else if ua.contains("firefox/") {
         "Firefox"
-    } else if ua.contains("safari/") && ua.contains("version/") {
-        "Safari"
     } else if ua.contains("safari/") {
         "Safari"
     } else {

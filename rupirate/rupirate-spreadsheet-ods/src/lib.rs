@@ -75,6 +75,10 @@ pub struct Ods;
 /// much XML would exhaust memory.
 pub const MAX_CONTENT_XML_BYTES: usize = 32 * 1024 * 1024;
 
+/// Maximum number of rows accepted in a sheet (1,048,576, the standard
+/// Excel/ODS row ceiling). A sheet with more rows is rejected.
+pub const MAX_ROWS: usize = 1_048_576;
+
 impl Ods {
     /// Read the first sheet of an ODS file.
     pub fn read(path: impl AsRef<Path>) -> Result<Sheet, OdsError> {

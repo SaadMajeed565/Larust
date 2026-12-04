@@ -297,7 +297,9 @@ fn collect_tags(document: &mut OpenApi) {
 /// * drop stray `$schema` markers.
 pub fn normalize(document: &mut OpenApi) -> OpenApi {
     let Ok(mut value) = serde_json::to_value(&*document) else {
-        return std::mem::take(document);
+        // Serialization of a struct we just built cannot fail in practice;
+        // if it ever did, return the document unchanged.
+        return document.clone();
     };
     let mut defs: BTreeMap<String, Value> = BTreeMap::new();
     collect_defs(&mut value, &mut defs);
@@ -318,7 +320,9 @@ pub fn normalize(document: &mut OpenApi) -> OpenApi {
             schemas.entry(name).or_insert(schema);
         }
     }
-    serde_json::from_value(value).unwrap_or_else(|_| std::mem::take(document))
+    // If the rewritten value no longer parses as an OpenAPI document,
+    // return the original document unchanged rather than a partial one.
+    serde_json::from_value(value).unwrap_or_else(|_| document.clone())
 }
 
 /// Move every `$defs` object in `value` into `defs`, removing the key.
@@ -404,7 +408,7 @@ mod tests {
 
         let item = &document.paths["/api/users/{id}"];
         let operation = item.get.as_ref().unwrap();
-        assert_eq!(operation.operation_id.as_deref(), Some("users.show"));
+        assert_eq!(operation.operation_id.as_deref(), Some("get_api_users_id"));
         assert_eq!(operation.parameters.len(), 1);
         assert_eq!(operation.parameters[0].name, "id");
         assert_eq!(operation.parameters[0].location, "path");

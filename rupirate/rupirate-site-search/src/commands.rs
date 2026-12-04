@@ -6,7 +6,7 @@ use crate::search::SiteSearch;
 /// Show how many documents the index holds.
 #[laravel::console::command("site-search:stats")]
 pub async fn stats(console: &mut Console, search: Inject<SiteSearch>) -> laravel::Result<()> {
-    console.line(&format!("{} document(s) indexed.", search.len()));
+    console.line(format!("{} document(s) indexed.", search.len()));
     Ok(())
 }
 
@@ -25,7 +25,7 @@ pub async fn save(console: &mut Console, search: Inject<SiteSearch>) -> laravel:
     search
         .save_to_file(&path)
         .map_err(|e| laravel::Error::msg(e.to_string()))?;
-    console.success(&format!("Index saved to {path}"));
+    console.success(format!("Index saved to {path}"));
     Ok(())
 }
 
@@ -36,7 +36,7 @@ pub async fn load(console: &mut Console, search: Inject<SiteSearch>) -> laravel:
     search
         .load_from_file(&path)
         .map_err(|e| laravel::Error::msg(e.to_string()))?;
-    console.success(&format!(
+    console.success(format!(
         "Index loaded from {path} ({} documents)",
         search.len()
     ));

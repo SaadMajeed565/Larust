@@ -276,7 +276,7 @@ impl SiteSearch {
         let index = self.index.read().unwrap_or_else(|e| e.into_inner());
         let docs: Vec<&Document> = index.documents.values().collect();
         let json = serde_json::to_string_pretty(&docs)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            .map_err(std::io::Error::other)?;
         if let Some(parent) = path.as_ref().parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)?;
@@ -290,7 +290,7 @@ impl SiteSearch {
     pub fn load_from_file(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
         let json = std::fs::read_to_string(path)?;
         let docs: Vec<Document> = serde_json::from_str(&json)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            .map_err(std::io::Error::other)?;
         self.clear();
         self.index_items(docs);
         Ok(())

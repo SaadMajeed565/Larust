@@ -1,0 +1,24 @@
+# Workspace rustfmt configuration for the rupirate workspace.
+#
+# These values pin the formatting the tree was (mostly) written in:
+# rustfmt defaults at max_width 100, style edition 2021. They are pinned
+# explicitly so a future rustfmt default change cannot silently reformat
+# the tree, and so `cargo fmt --check` in CI means the same thing on every
+# toolchain.
+#
+# KNOWN DRIFT (2026-12-03, Phase 0.5 W2): `cargo fmt --check` currently
+# FAILS with 113 diff hunks across 35 files even with these settings.
+# The drift is rustfmt-version / hand-edit churn (both joins and splits),
+# not a config knob: max_width 120 gives 660 hunks, style_edition 2024
+# gives 247, chain_width 80 gives 395. No rustfmt.toml setting matches
+# the current formatting, so the tree was NOT mass-reformatted to force
+# a pass — that is a coordinator decision (one `cargo fmt` run, reviewed
+# as its own commit). Until then the CI fmt step is expected red.
+# Deliberately NOT set: imports_granularity, reorder_imports tweaks,
+# fn_call_width / chain_width overrides — each was tested and moves the
+# hunk count up, not down.
+edition = "2021"
+style_edition = "2021"
+max_width = 100
+hard_tabs = false
+tab_spaces = 4

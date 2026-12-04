@@ -21,6 +21,7 @@ use std::fmt;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
+use subtle::ConstantTimeEq;
 use thiserror::Error;
 use url::Url;
 
@@ -204,15 +205,10 @@ impl UrlSigner {
 }
 
 /// Constant-time byte comparison, so signature checks do not leak timing.
+/// Delegates to the `subtle` crate, which returns `false` on a length
+/// mismatch — the same behavior as the old hand-rolled copy.
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
+    a.ct_eq(b).unwrap_u8() == 1
 }
 
 #[cfg(test)]
@@ -309,6 +305,20 @@ mod tests {
         let signed = signer().sign("https://example.com/x", 4_000_000_000);
         assert!(signer().is_valid(&signed));
         assert!(!signer().is_valid("https://example.com/x"));
+    }
+
+    #[test]
+    fn signature_comparison_is_constant_time_and_full_length() {
+        // The `subtle`-backed comparison must behave like the old
+        // hand-rolled copy: equal inputs match, any differing byte
+        // (first or last) rejects, and a length mismatch rejects.
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(constant_time_eq(b"", b""));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"xbc"));
+        assert!(!constant_time_eq(b"abc", b"ab"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+        assert!(!constant_time_eq(b"", b"a"));
     }
 
     #[test]
