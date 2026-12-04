@@ -3,7 +3,7 @@ name = "rupirate-ssl-certificate"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/SaadMajeed565/Larust"
+repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Fetch and validate SSL certificates for a host."
 
 [lib]

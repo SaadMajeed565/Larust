@@ -340,4 +340,5 @@ async fn abilities_middleware_allows_and_denies(app: Application) {
 async fn config_defaults(app: Application) {
     let config = app.config().section::<SanctumConfig>();
     assert_eq!(config.expiration_minutes, 0);
+    assert!(config.refresh_last_used_at);
 }

@@ -9,10 +9,12 @@ use crate::Sanctum;
 ///
 /// Install it in an application with:
 ///
-/// ```ignore
+/// ```no_run
+/// use laravel::Application;
+///
 /// Application::configure().with_providers(|providers| {
 ///     providers.add(rupirate_sanctum::SanctumServiceProvider);
-/// })
+/// });
 /// ```
 ///
 /// The provider registers the `Sanctum` singleton, the

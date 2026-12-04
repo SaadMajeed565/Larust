@@ -6,15 +6,49 @@ use crate::Sanctum;
 ///
 /// Use it after `Authenticate::via::<SanctumGuard<User>>()` — the guard
 /// stashes the token id in the context, and this middleware reloads the
-/// token from it. A request with no token, or a token missing an ability,
-/// gets a `403`.
+/// token from it. The order is required: placed before the guard, the
+/// context is empty and every request gets a `403`, even with a valid
+/// token. A request with no token, or a token missing an ability, gets
+/// a `403`. An empty ability list denies everything — if a route needs
+/// no ability check, do not attach this middleware at all.
 ///
-/// ```ignore
-/// route
-///     .middleware(Authenticate::via::<SanctumGuard<User>>())
-///     .middleware(CheckAbilities::new(["servers:create", "servers:delete"]))
-///     .group(|route| {
-///         route.post("/servers", servers::store);
+/// ```no_run
+/// # use laravel::Application;
+/// # use laravel::auth::{Authenticatable, Authenticate, Authenticated, RememberToken};
+/// # use laravel::hash::PasswordHash;
+/// # use laravel::model::model;
+/// # use laravel::time::Timestamp;
+/// # use rupirate_sanctum::{CheckAbilities, SanctumGuard};
+/// # #[model]
+/// # #[derive(Authenticatable)]
+/// # pub struct User {
+/// #     pub id: i64,
+/// #     pub email: String,
+/// #     #[serde(skip)]
+/// #     pub password: PasswordHash,
+/// #     #[serde(skip)]
+/// #     pub remember_token: Option<RememberToken>,
+/// #     pub created_at: Timestamp,
+/// #     pub updated_at: Timestamp,
+/// # }
+/// # async fn store(user: Authenticated<User>) -> String {
+/// #     format!("server for {}", user.0.email)
+/// # }
+/// Application::configure()
+///     .with_services(|services| {
+///         services.singleton(|_| async move {
+///             Ok(SanctumGuard::<User>::new())
+///         });
+///     })
+///     .with_routing(|routing, _| {
+///         routing.api(|route| {
+///             route
+///                 .middleware(Authenticate::via::<SanctumGuard<User>>())
+///                 .middleware(CheckAbilities::new(["servers:create", "servers:delete"]))
+///                 .group(|route| {
+///                     route.post("/servers", store);
+///                 });
+///         });
 ///     });
 /// ```
 pub struct CheckAbilities {

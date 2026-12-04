@@ -3,7 +3,7 @@ name = "rupirate-pdf"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/SaadMajeed565/Larust"
+repository = "https://github.com/SaadMajeed565/rupirate"
 description = "PDF from HTML or URL via a headless browser, Browsershot-style, for Laravel Rust (Spatie PDF style API)."
 keywords = ["laravel", "laravel-rust", "pdf", "browsershot", "chrome"]
 

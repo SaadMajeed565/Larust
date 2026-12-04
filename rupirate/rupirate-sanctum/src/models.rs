@@ -22,6 +22,11 @@ pub struct PersonalAccessToken {
     /// A human name for the token, e.g. `ci-deploy`.
     pub name: String,
     /// The SHA-256 hex of the token's secret part. Never the plaintext.
+    /// Skipped by serde, so the hash never leaves the server in a JSON
+    /// response by mistake (the `#[model]` macro derives `Serialize`).
+    /// Note the macro also derives `Debug`, which cannot be overridden
+    /// in this crate — never `{:?}` a token into a log line.
+    #[serde(skip)]
     pub token: String,
     /// Abilities as a JSON array, e.g. `["read","write"]` or `["*"]`.
     pub abilities: String,
@@ -35,9 +40,19 @@ pub struct PersonalAccessToken {
 
 impl PersonalAccessToken {
     /// The token's abilities, parsed from JSON. Unparsable data means no
-    /// abilities.
+    /// abilities (fail-closed), and the corruption is logged so it is
+    /// visible instead of silently masking a broken row.
     pub fn abilities_list(&self) -> Vec<String> {
-        serde_json::from_str(&self.abilities).unwrap_or_default()
+        match serde_json::from_str(&self.abilities) {
+            Ok(abilities) => abilities,
+            Err(_) => {
+                log::warn!(
+                    "sanctum: token {} has unparsable abilities JSON; treating as no abilities",
+                    self.id
+                );
+                Vec::new()
+            }
+        }
     }
 
     /// Whether the token grants `ability` (`*` grants everything).
@@ -47,9 +62,11 @@ impl PersonalAccessToken {
             .any(|granted| granted == "*" || granted == ability)
     }
 
-    /// Whether the token grants every ability in `abilities`.
+    /// Whether the token grants every ability in `abilities`. An empty
+    /// list grants nothing: a gate with no requirements is a gate that
+    /// is always closed, never always open.
     pub fn can_all(&self, abilities: &[String]) -> bool {
-        abilities.iter().all(|ability| self.can(ability))
+        !abilities.is_empty() && abilities.iter().all(|ability| self.can(ability))
     }
 
     /// Whether the token grants at least one ability in `abilities`.

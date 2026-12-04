@@ -3,7 +3,7 @@ name = "rupirate-spatie-image"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/SaadMajeed565/Larust"
+repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Image manipulation with a Spatie-style fluent API."
 
 [lib]

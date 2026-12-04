@@ -3,7 +3,7 @@ name = "rupirate-settings"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/SaadMajeed565/Larust"
+repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Typed, cached key-value settings for Laravel Rust, backed by the database (spatie/laravel-settings for Rust)."
 keywords = ["laravel", "laravel-rust", "settings"]
 
