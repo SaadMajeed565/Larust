@@ -98,7 +98,7 @@ Documented in the README's Security section:
 ## What is still open (not passport's)
 
 - The brand name (blocks the rename; passport's docs still say
-  `rupirate-passport` and link the Larust repo).
+  `rupirate-passport` and link the rupirate repo).
 - `cargo audit`'s 11 pre-existing workspace vulnerabilities.
 - Postgres/MySQL are down — the concurrent-exchange proof is the CAS
   logic on SQLite, not true parallelism. The README says to re-run

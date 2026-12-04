@@ -8,7 +8,7 @@ secret value here — locations and types only.
 - Coordinator spawned; 5 worker subagents fanned out, 11 crates each
   (A–C, F–L, M–P, R–S, S–U slices, alphabetical).
 - Recon: 55 crates confirmed in `~/workspace/rupirate/`; local git HEAD
-  `e852abb` (sync from GitHub Larust `af2228b`); working tree matches
+  `e852abb` (sync from GitHub rupirate `af2228b`); working tree matches
   GitHub HEAD for source files.
 - No CI: no `.github/` directory, no workflows. No workspace
   `rustfmt.toml` or `clippy.toml`. `deny.toml` present (license allowlist,
@@ -195,3 +195,56 @@ secret value here — locations and types only.
   deps introduce no vulnerabilities.
 - **Step D:** completion report `PASSPORT-COMPLETION-REPORT.md`.
   Awaiting the user's go for package #2 (sanctum).
+
+## Sanctum (#2) — 2026-12-04 — DONE
+
+- **Audit:** `SANCTUM-AUDIT.md` — 21 findings (0 Critical, 1 High,
+  5 Medium, 15 Low), audited commit `e852abb`. High R-H1: the guard
+  never checked `tokenable_type` — a `User` token with `["*"]`
+  authenticated as `Admin` id 1 (proven live, throwaway test,
+  deleted after). Mediums: no audit logging (A-M1), tokens never
+  expire by default with no list API (A-M2), missing indexes (A-M3),
+  test gaps (A-M4), `CheckAbilities::new([])` letting any token
+  through (R-M1, proven live).
+- **Fixes (Step B):** all 21. Guard type check (strict, no opt-out);
+  `can_all(&[])` false; audit logging via `log` (never a token or
+  secret value); `list_tokens_for` / `revoke_for_user` /
+  `revoke_all_for_type`; input caps on `create_token`; overflow-safe
+  expiry; bearer cap at 256 chars; `SANCTUM_REFRESH_LAST_USED_AT`
+  (default true); index migration `2026_12_04_000001`; `current_token`
+  re-checks expiry; `#[serde(skip)]` on the stored hash; all five
+  doctests compile (`no_run`). One new dep: `log` 0.4 (already a
+  workspace dep), no new vulns.
+- **Design decisions (documented in README):** Q1 guard type check
+  strict, no opt-out; Q2 empty ability list denies; Q3 never-expire
+  default stays `0` (upstream parity); Q4 audit logging via `log`;
+  Q5 `current_token` re-checks expiry; Q6 index migration, no down
+  (framework is forward-only); Q7 orphaned tokens are the app's job
+  plus the `revoke_all_for_type` escape hatch.
+- **Tests:** 31 passed (was 12 + 5 ignored): 3 lib + 9 integration
+  + 14 red-team + 5 doctests (0 ignored). 5 tests fail on the
+  pre-fix code (cross-type auth, empty abilities, current_token
+  expiry, audit logging, input validation). Red-team suite run 3x
+  in a row after the parallel-safety fix, 14 passed each time.
+  Clippy clean, fmt clean.
+- **Bugs found and fixed during Step B:** (1) jiff's `.minutes()`
+  panics outside ±10,518,456,960 — the `i64::MAX` test caught the
+  first version of the expiry fix; (2) two tests draining the shared
+  log buffer in parallel could steal each other's records — the
+  buffer is now never drained, tests peek and filter for their own
+  marker.
+- **Deliberately left alone:** R-L2 slow hash (238-bit secret makes
+  brute force infeasible; schema change with no gain); R-L3 token
+  binding (accepted design); R-L4 rate limiting (crate has no
+  routes); R-L5 timing oracle (no proportionate fix); R-L10 `Debug`
+  half (the `#[model]` macro derives it unconditionally).
+- **Commits (7):** 51338a2 core security, 0fdd318 audit logging,
+  4943b8c service hardening, 875114b indexes, 5368e84 doctests,
+  f717781 log-test parallel safety, 9e311a4 docs. Local HEAD
+  9e311a4 (plus this log entry). NOT pushed (pushes need the user's
+  say-so). Workspace `Cargo.lock` deliberately not committed.
+- **Step C (re-attack):** the red-team suite re-exercises every
+  fixed finding; 5 tests verified to fail on the audited code, the
+  index test verified to fail without the migration file.
+- **Step D:** completion report `SANCTUM-COMPLETION-REPORT.md`.
+  Awaiting the user's go for package #3 (cashier).

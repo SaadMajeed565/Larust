@@ -54,7 +54,7 @@ Cause was in OUR code, not the framework and not a package: `GET /api/posts` loa
 
 ### READMEs + licensing (Worker E) — 55/55 on every column
 - MIT LICENSE at workspace root + all 55 crates (commit `95d97e3`).
-- `repository = "https://github.com/SaadMajeed565/Larust"` in all 55 crates + workspace root (commit `052462a`); descriptions added to rupirate-data and rupirate-image.
+- `repository = "https://github.com/SaadMajeed565/rupirate"` in all 55 crates + workspace root (commit `052462a`); descriptions added to rupirate-data and rupirate-image.
 - Install-as-written via path deps in all 54 READMEs (testbed's `../rupirate/rupirate-x` form, correct for a sibling checkout) with an honest "not on crates.io yet" note; 19 broken `https://github.com/)` links fixed (commit `9837c8d`).
 - Real usage examples in all 19 stub READMEs, taken verbatim from each crate's own passing doctest and compiled + run in a scratch crate (all 20 examples compiled and ran) (commit `79f213d`).
 - Inspire README.md + CHANGELOG.md added (commit `49e9c69`).
