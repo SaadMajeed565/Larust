@@ -19,6 +19,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
+use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
 use rsa::traits::PublicKeyParts;
 use rsa::{RsaPrivateKey, RsaPublicKey};
@@ -87,11 +88,17 @@ pub(crate) fn generate_keypair() -> Result<JwtKeys, PassportError> {
 /// cannot sign.
 pub(crate) fn load_keypair(private_pem: &str, public_pem: &str) -> Result<JwtKeys, PassportError> {
     if !private_pem.is_empty() {
-        let private = RsaPrivateKey::from_pkcs8_pem(private_pem).map_err(|error| {
-            PassportError::Storage(format!(
-                "jwt_private_key_pem is not a valid PKCS#8 PEM: {error}"
-            ))
-        })?;
+        // PKCS#8 first (what `openssl genpkey` and the key
+        // generation in this crate produce), then PKCS#1 (what
+        // `openssl genrsa` produces and what older deployments
+        // already have configured).
+        let private = RsaPrivateKey::from_pkcs8_pem(private_pem)
+            .or_else(|_| RsaPrivateKey::from_pkcs1_pem(private_pem))
+            .map_err(|error| {
+                PassportError::Storage(format!(
+                    "jwt_private_key_pem is not a valid PKCS#8 or PKCS#1 PEM: {error}"
+                ))
+            })?;
         return JwtKeys::from_public_key(&RsaPublicKey::from(&private), private_pem.to_owned());
     }
     if !public_pem.is_empty() {

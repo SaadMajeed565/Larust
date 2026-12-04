@@ -397,7 +397,14 @@ $ curl https://auth.example.com/oauth/userinfo \
 ```
 
 The `name` and `email` come from your app's UserInfo hook. See
-[Hooks](#hooks). Without a hook, UserInfo returns only `sub`.
+[Hooks](#hooks). Without a hook, UserInfo returns only `sub`. Two rules
+shape what comes back. The token needs the `openid` scope — without it,
+UserInfo answers 403. And a claim is released only for a scope the token
+carries: `name` needs `profile`, `email` needs `email`, and so on. A claim
+for a scope the token was never granted is dropped, and a claim with no
+standard mapping (a custom claim from the hook) is dropped too. A
+DPoP-bound token needs a valid DPoP proof at UserInfo, just as it does on
+a protected route; presented as a plain bearer token it is refused.
 
 ## Concepts
 
@@ -428,6 +435,18 @@ let (client, secret) = passport
 A client needs no redirect URIs at creation. An empty list is fine. The
 authorize flow fails later if there's no matching URI, so a
 client-credentials-only client can be made with none.
+
+Redirect URIs follow RFC 8252. A confidential client accepts only `https`
+URIs, or `http` on a loopback address (`localhost`, `127.0.0.1`, `[::1]`).
+A public client may also use a reverse-domain private-use scheme, like
+`com.example.app:/callback` — the scheme must contain a dot, so a bare
+scheme like `myapp://callback` is rejected. Dangerous schemes
+(`javascript:`, `data:`, `file:`, `vbscript:`), fragments, and whitespace
+are rejected for every client, as is plain `http` on a non-loopback host.
+At authorize time, a loopback redirect URI matches regardless of port
+(`http://127.0.0.1:8080/callback` matches a registered
+`http://127.0.0.1/callback`), but the host must match exactly:
+`localhost`, `127.0.0.1`, and `[::1]` are three different hosts.
 
 ### Tokens
 
@@ -692,7 +711,7 @@ through dynamic registration, with `token_endpoint_auth_method` set to `none`:
 ```console
 $ curl -X POST https://auth.example.com/oauth/register \
   -d client_name=Mobile App \
-  -d redirect_uris=myapp://callback \
+  -d redirect_uris=com.example.app:/callback \
   -d token_endpoint_auth_method=none
 ```
 
@@ -708,9 +727,10 @@ $ curl -X POST https://auth.example.com/oauth/register \
 ```
 
 No secret is made, and no secret hash is stored. The redirect URI is your
-app's custom scheme (or an `https` App Link / Universal Link). The client lands
-in `oauth_clients` with no secret. You can also make one from code with
-`create_public_client`, see [Managing clients](#managing-clients).
+app's reverse-domain scheme (`com.example.app:/callback`), or an `https` App
+Link / Universal Link. The client lands in `oauth_clients` with no secret.
+You can also make one from code with `create_public_client`, see
+[Managing clients](#managing-clients).
 
 ### The flow
 
@@ -728,7 +748,7 @@ redirect the user to:
 https://auth.example.com/oauth/authorize
   ?response_type=code
   &client_id=3
-  &redirect_uri=myapp://callback
+  &redirect_uri=com.example.app:/callback
   &scope=openid%20profile%20read
   &state=STATE_YOU_GENERATED
   &nonce=NONCE_YOU_GENERATED
@@ -737,13 +757,13 @@ https://auth.example.com/oauth/authorize
 ```
 
 The user signs in and agrees in the browser, and your app gets the code at
-`myapp://callback?code=AUTH_CODE&state=...`. Swap it:
+`com.example.app:/callback?code=AUTH_CODE&state=...`. Swap it:
 
 ```console
 $ curl -X POST https://auth.example.com/oauth/token \
   -d grant_type=authorization_code \
   -d code=AUTH_CODE \
-  -d redirect_uri=myapp://callback \
+  -d redirect_uri=com.example.app:/callback \
   -d client_id=3 \
   -d code_verifier=YOUR_VERIFIER
 ```
@@ -943,6 +963,17 @@ token at once (a retry, or a client that fired twice). Inside the window, a
 rotation from the already-issued successor is accepted. Outside it, reuse is
 treated as theft.
 
+### A replayed code revokes the pair
+
+If an authorization code shows up twice, the server assumes it was stolen
+and revokes the tokens the code issued: the code row records the token
+family it minted, so a second presentation — by the same client or a
+different one — revokes the whole family and records
+`auth_code_replay_detected` in the audit trail, then answers
+`invalid_grant` as before. A legitimate client that retries an exchange
+it did not get a response to will revoke its own tokens, so do not retry
+a code exchange blindly.
+
 ### Log out everywhere
 
 To kill every token for a user, all clients, all sessions, mark them all
@@ -1056,6 +1087,14 @@ The server looks the token up in `oauth_access_tokens` and answers. A dead
 token returns `{ "active": false }`. `client_id` and `user_id` are numbers, and
 there is no `username` field. Introspection is rate-limited, see
 [Security](#security).
+
+A token only answers to the client it was issued to. A resource server that
+needs to validate tokens issued to other clients must be marked as one:
+set `resource_server` on the client (a field on `ClientOptions`, or
+`set_client_resource_server(id, true)`). Cross-client introspection is
+recorded in the audit trail. Note that the server does not check the
+token's audience — the resource server must check the `aud` and `scope`
+in the response itself before accepting a token.
 
 ### Revoke a token
 
@@ -1477,7 +1516,7 @@ shown once, then only its hash (or its encrypted form) lives in
 
 ```rust
 let client = passport
-    .create_public_client("Mobile App", Some(42), &["myapp://callback".into()])
+    .create_public_client("Mobile App", Some(42), &["com.example.app:/callback".into()])
     .await?;
 ```
 
@@ -1826,7 +1865,10 @@ There are four hooks:
 
 - **`set_userinfo_claims` / `with_userinfo_claims`**: claims for the UserInfo
   endpoint. Without a hook, UserInfo returns only `sub`, because the
-  framework's user exposes only an id.
+  framework's user exposes only an id. A claim is released only for a
+  scope the token carries (`profile` for `name`, `email` for `email`),
+  and a claim with no standard mapping is dropped — the hook cannot
+  smuggle custom claims into UserInfo.
 - **`set_auth_context_claims` / `with_auth_context_claims`**: the `acr` and
   `amr` claims for step-up auth. Return a JSON object like
   `{ "acr": "urn:mace:incommon:iap:gold", "amr": ["pwd"] }`.
@@ -1900,6 +1942,13 @@ let retired = passport.retire_signing_key(OLD_KID)?;
 ```
 
 You can't retire the last key. The server must always have a signing key.
+
+A key added or retired this way lives only in the running process: it is
+lost on restart and is not shared with other instances. For a real
+rotation, change the config instead — set `PASSPORT_JWT_PRIVATE_KEY_PEM`
+to the new key and put the old key's public PEM in
+`PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM`, then restart (every instance,
+with the same values).
 
 
 ## Testing
@@ -2007,7 +2056,8 @@ server answers 429 with a `Retry-After` header.
 
 Refresh-token reuse revokes the family. If a refresh token shows up twice,
 every token from that login is revoked. That's by design, see
-[Refresh tokens](#refresh-tokens).
+[Refresh tokens](#refresh-tokens). Replaying an authorization code does
+the same to the pair the code issued.
 
 The atomic exchange and rotation are enforced in the database, and the race
 tests pass on both SQLite and Postgres.

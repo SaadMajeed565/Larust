@@ -20,7 +20,8 @@ use sha2::{Digest, Sha256};
 use crate::jwt::{generate_keypair, jwk_thumbprint, sign_jwt, verify_jwt};
 use crate::models::{Client, ClientRow};
 use crate::passport::{
-    constant_time_eq, expiry_unix, hash_token, split_scopes, valid_redirect_uri,
+    constant_time_eq, expiry_unix, hash_token, split_scopes, valid_client_redirect_uri,
+    valid_redirect_uri,
 };
 
 #[test]
@@ -52,6 +53,7 @@ fn client_row_debug_redacts_the_secret() {
         tls_client_auth_subject_dn: None,
         secret_encrypted: None,
         skip_consent: None,
+        resource_server: None,
     };
     let debug = format!("{row:?}");
     assert!(
@@ -110,11 +112,13 @@ fn expiry_saturates_instead_of_overflowing() {
 
 #[test]
 fn redirect_uri_validation() {
-    // A-M1 / A-L6: https only (http on localhost), no fragment.
+    // A-M1 / A-L6: https only (http on loopback), no fragment.
     assert!(valid_redirect_uri("https://app.example/callback"));
     assert!(valid_redirect_uri("https://app.example:8443/cb?x=1"));
     assert!(valid_redirect_uri("http://localhost:3000/callback"));
     assert!(valid_redirect_uri("http://127.0.0.1/callback"));
+    assert!(valid_redirect_uri("http://[::1]:8080/callback"));
+    assert!(valid_redirect_uri("http://[::1]/callback"));
     assert!(!valid_redirect_uri("http://app.example/callback"));
     assert!(!valid_redirect_uri("https://app.example/callback#section"));
     assert!(!valid_redirect_uri(
@@ -123,6 +127,100 @@ fn redirect_uri_validation() {
     assert!(!valid_redirect_uri("app.example/callback"));
     assert!(!valid_redirect_uri(""));
     assert!(!valid_redirect_uri("javascript:alert(1)"));
+    assert!(!valid_redirect_uri(
+        "data:text/html,<script>alert(1)</script>"
+    ));
+    assert!(!valid_redirect_uri("file:///etc/passwd"));
+    assert!(!valid_redirect_uri("vbscript:msgbox(1)"));
+    assert!(!valid_redirect_uri("myapp://callback"));
+    assert!(!valid_redirect_uri("com.example.app:/callback"));
+}
+
+#[test]
+fn client_redirect_uri_validation() {
+    // RFC 8252: a public client may use a reverse-domain custom
+    // scheme; a confidential client may not, and bare schemes are
+    // rejected for everyone.
+    assert!(valid_client_redirect_uri("com.example.app:/callback", true));
+    assert!(valid_client_redirect_uri(
+        "com.example.app:/callback?state=xyz",
+        true
+    ));
+    assert!(valid_client_redirect_uri(
+        "https://app.example/callback",
+        true
+    ));
+    assert!(valid_client_redirect_uri(
+        "http://[::1]:8080/callback",
+        true
+    ));
+    assert!(!valid_client_redirect_uri(
+        "com.example.app:/callback",
+        false
+    ));
+    assert!(!valid_client_redirect_uri("myapp://callback", true));
+    assert!(!valid_client_redirect_uri("myapp://callback", false));
+    assert!(!valid_client_redirect_uri(
+        "com.example.app:/callback#section",
+        true
+    ));
+    assert!(!valid_client_redirect_uri(
+        "com.example.app:/call back",
+        true
+    ));
+    assert!(!valid_client_redirect_uri("javascript:alert(1)", true));
+    assert!(!valid_client_redirect_uri("data:text/html,x", true));
+    assert!(!valid_client_redirect_uri(
+        "http://app.example/callback",
+        true
+    ));
+    assert!(!valid_client_redirect_uri("", true));
+    assert!(!valid_client_redirect_uri("com.example.app:", true));
+}
+
+#[test]
+fn allows_redirect_uri_ignores_loopback_port() {
+    // RFC 8252 section 7.3: a loopback redirect URI matches whatever
+    // the port, because a native app listens on an ephemeral port.
+    // Everything else still needs an exact match.
+    let client = Client {
+        id: 1,
+        user_id: None,
+        name: "loopback".into(),
+        redirect_uris: vec![
+            "http://127.0.0.1:9000/callback".to_string(),
+            "https://app.example/callback".to_string(),
+            "com.example.app:/callback".to_string(),
+        ],
+        personal_access_client: false,
+        revoked: false,
+        has_secret: false,
+        pkce_required: None,
+        access_token_minutes: None,
+        refresh_token_minutes: None,
+        allowed_scopes: None,
+        jwks_uri: None,
+        jwks: None,
+        token_endpoint_auth_method: None,
+        grant_types: None,
+        response_types: None,
+        sector_identifier_uri: None,
+        frontchannel_logout_uri: None,
+        backchannel_logout_uri: None,
+        post_logout_redirect_uris: Vec::new(),
+        skip_consent: false,
+        resource_server: false,
+        secret_encrypted: false,
+    };
+    assert!(client.allows_redirect_uri("http://127.0.0.1:9000/callback"));
+    assert!(client.allows_redirect_uri("http://127.0.0.1:12345/callback"));
+    assert!(client.allows_redirect_uri("http://127.0.0.1/callback"));
+    assert!(!client.allows_redirect_uri("http://127.0.0.1:9000/other"));
+    assert!(!client.allows_redirect_uri("http://localhost:9000/callback"));
+    assert!(client.allows_redirect_uri("https://app.example/callback"));
+    assert!(!client.allows_redirect_uri("https://app.example/other"));
+    assert!(client.allows_redirect_uri("com.example.app:/callback"));
+    assert!(!client.allows_redirect_uri("com.example.app:/other"));
 }
 
 #[test]
@@ -151,6 +249,7 @@ fn pkce_requirement_follows_mode_and_override() {
         backchannel_logout_uri: None,
         post_logout_redirect_uris: Vec::new(),
         skip_consent: false,
+        resource_server: false,
         secret_encrypted: false,
     };
     let public = Client {
@@ -272,6 +371,37 @@ fn jwt_kid_is_the_jwk_thumbprint() {
         other_test_keys().kid,
         "each keypair has its own kid"
     );
+}
+
+#[test]
+fn load_keypair_accepts_pkcs1() {
+    // `openssl genrsa` produces PKCS#1 ("BEGIN RSA PRIVATE KEY");
+    // a configured key in that form must load, not just PKCS#8
+    // ("BEGIN PRIVATE KEY"). The same key in both forms loads to
+    // the same keypair.
+    use rsa::pkcs1::EncodeRsaPrivateKey as _;
+    use rsa::pkcs8::EncodePrivateKey as _;
+    let private = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap();
+    let pkcs1 = private
+        .to_pkcs1_pem(rsa::pkcs1::LineEnding::LF)
+        .unwrap()
+        .to_string();
+    assert!(pkcs1.starts_with("-----BEGIN RSA PRIVATE KEY-----"));
+    let keys = crate::jwt::load_keypair(&pkcs1, "").unwrap();
+    let pkcs8 = private
+        .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
+        .unwrap()
+        .to_string();
+    assert!(pkcs8.starts_with("-----BEGIN PRIVATE KEY-----"));
+    let keys8 = crate::jwt::load_keypair(&pkcs8, "").unwrap();
+    assert_eq!(keys.kid, keys8.kid);
+    assert_eq!(keys.n, keys8.n);
+    // Garbage is still refused, with the updated message.
+    let error = match crate::jwt::load_keypair("not a key", "") {
+        Ok(_) => panic!("garbage should not load as a key"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("PKCS#8 or PKCS#1"));
 }
 
 #[test]

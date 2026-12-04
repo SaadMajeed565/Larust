@@ -189,6 +189,40 @@ fn create_with_scopes() -> Application {
         .create()
 }
 
+/// The same app, with the OIDC scopes configured and the fixed
+/// JWT signing key, so a token can carry `profile`, `email`,
+/// `address`, and `phone` (the scopes UserInfo releases claims
+/// for) without paying the ~2s key generation.
+fn create_with_oidc_scopes() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("PASSPORT_JWT_PRIVATE_KEY_PEM", TEST_JWT_PRIVATE_KEY_PEM)
+        .with_env("PASSPORT_SCOPES", "openid profile email address phone")
+        .with_providers(|providers| {
+            providers.add(PassportServiceProvider);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<TestUsers>();
+        })
+        .with_services(|services| {
+            services.singleton(|_| async move { Ok(TestUsers) });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|routes| {
+                routes
+                    .get("/api/me", me)
+                    .middleware(authenticate_with_passport);
+                routes
+                    .get("/api/notes", me)
+                    .middleware(authenticate_with_passport)
+                    .middleware(require_passport_scope("notes.read".to_string()));
+            });
+        })
+        .refresh_database()
+        .create()
+}
+
 /// The same app, with a fixed JWT signing key (the test keypair
 /// above) instead of an ephemeral one — so JWT tests don't pay the
 /// ~2s key generation on every application.
@@ -283,6 +317,34 @@ fn create_strict() -> Application {
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("DATABASE_URL", "sqlite::memory:")
         .with_env("PASSPORT_REFRESH_REUSE_GRACE_SECONDS", "0")
+        .with_providers(|providers| {
+            providers.add(PassportServiceProvider);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<TestUsers>();
+        })
+        .with_services(|services| {
+            services.singleton(|_| async move { Ok(TestUsers) });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|routes| {
+                routes
+                    .get("/api/me", me)
+                    .middleware(authenticate_with_passport);
+            });
+        })
+        .refresh_database()
+        .create()
+}
+
+/// The same app, with a token rate limit of 3 per minute, so
+/// the throttle on the client-authenticated routes can be
+/// exercised without making 60 requests.
+fn create_with_rate_limit() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("PASSPORT_TOKEN_RATE_LIMIT_PER_MINUTE", "3")
         .with_providers(|providers| {
             providers.add(PassportServiceProvider);
         })
@@ -1497,6 +1559,69 @@ async fn revoke_and_introspect(app: Application) {
 }
 
 #[laravel::test(app = create)]
+async fn resource_server_client_can_introspect_other_clients_tokens(app: Application) {
+    // A resource-server client may introspect tokens issued to
+    // other clients; a normal client still gets active:false.
+    let passport = app.resolve::<Passport>().await;
+    let (client_a, secret_a) = make_client(&app).await;
+    let (client_b, secret_b) = make_client(&app).await;
+    let (client_c, secret_c) = make_client(&app).await;
+    passport
+        .set_client_resource_server(client_b.id, true)
+        .await
+        .unwrap();
+    let (access_token, _) = authorization_code_pair(&app, client_a.id, &secret_a, 7).await;
+
+    // A normal client cannot read another client's token.
+    let basic_c = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("{}:{secret_c}", client_c.id),
+    );
+    let introspected = app
+        .post("/oauth/introspect")
+        .header("authorization", format!("Basic {basic_c}"))
+        .form(vec![("token", access_token.clone())])
+        .await;
+    introspected.assert_ok();
+    assert_eq!(introspected.json()["active"], false);
+
+    // A resource-server client can, and sees the owning client.
+    let basic_b = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("{}:{secret_b}", client_b.id),
+    );
+    let introspected = app
+        .post("/oauth/introspect")
+        .header("authorization", format!("Basic {basic_b}"))
+        .form(vec![("token", access_token.clone())])
+        .await;
+    introspected.assert_ok();
+    assert_eq!(introspected.json()["active"], true);
+    assert_eq!(introspected.json()["client_id"], client_a.id);
+    assert_eq!(introspected.json()["user_id"], 7);
+
+    // The cross-client introspection is audited.
+    let events = passport
+        .list_audit_events(
+            rupirate_passport::AuditFilter {
+                event: Some("cross_client_introspection".to_string()),
+                client_id: Some(client_b.id),
+                user_id: None,
+            },
+            10,
+        )
+        .await
+        .unwrap();
+    assert!(
+        !events.is_empty(),
+        "a cross_client_introspection row was recorded"
+    );
+    assert!(events
+        .iter()
+        .all(|event| event.event == "cross_client_introspection"));
+}
+
+#[laravel::test(app = create)]
 async fn protected_route_needs_a_token(app: Application) {
     app.get("/api/me").await.assert_status(401);
     app.get("/api/me")
@@ -1595,6 +1720,126 @@ async fn client_creation_validates_redirect_uris(app: Application) {
         )
         .await
         .is_ok());
+}
+
+#[laravel::test(app = create)]
+async fn client_creation_validates_rfc8252_redirect_uris(app: Application) {
+    // RFC 8252: a public client may register a reverse-domain
+    // custom scheme; a confidential client may not, and bare schemes
+    // are rejected for everyone. Loopback [::1] works for both.
+    let passport = app.resolve::<Passport>().await;
+    // A public client with a reverse-domain scheme works.
+    assert!(passport
+        .create_public_client("Mobile", None, &["com.example.app:/callback".to_string()],)
+        .await
+        .is_ok());
+    // A bare scheme is rejected, even for a public client.
+    assert!(
+        passport
+            .create_public_client("Mobile", None, &["myapp://callback".to_string()])
+            .await
+            .is_err(),
+        "a bare scheme must be rejected"
+    );
+    // A confidential client may not use a custom scheme.
+    assert!(
+        passport
+            .create_client(
+                "Conf",
+                None,
+                &["com.example.app:/callback".to_string()],
+                false
+            )
+            .await
+            .is_err(),
+        "a confidential client must not use a custom scheme"
+    );
+    // Dangerous schemes are rejected for both kinds of client.
+    for uri in [
+        "javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "file:///etc/passwd",
+        "vbscript:msgbox(1)",
+    ] {
+        assert!(
+            passport
+                .create_public_client("Mobile", None, &[uri.to_string()])
+                .await
+                .is_err(),
+            "{uri} must be rejected"
+        );
+    }
+    // A fragment in a custom scheme is rejected.
+    assert!(
+        passport
+            .create_public_client(
+                "Mobile",
+                None,
+                &["com.example.app:/callback#section".to_string()],
+            )
+            .await
+            .is_err(),
+        "a fragment must be rejected"
+    );
+    // Loopback [::1] works for both kinds of client.
+    assert!(passport
+        .create_client(
+            "Loop",
+            None,
+            &["http://[::1]:8080/callback".to_string()],
+            false
+        )
+        .await
+        .is_ok());
+    assert!(passport
+        .create_public_client("Loop", None, &["http://[::1]/callback".to_string()])
+        .await
+        .is_ok());
+}
+
+#[laravel::test(app = create)]
+async fn authorize_matches_loopback_redirect_uri_ignoring_port(app: Application) {
+    // RFC 8252 section 7.3: a loopback redirect URI matches whatever
+    // the port, because a native app listens on an ephemeral port.
+    // The host and path still have to match.
+    let passport = app.resolve::<Passport>().await;
+    let (client, _) = passport
+        .create_client(
+            "Loopback",
+            None,
+            &["http://127.0.0.1:9000/callback".to_string()],
+            false,
+        )
+        .await
+        .unwrap();
+    // A different port on the same host and path is accepted.
+    let page = app
+        .get(format!(
+            "/oauth/authorize?client_id={}&redirect_uri=http://127.0.0.1:12345/callback&response_type=code&state=xyz&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256",
+            client.id
+        ))
+        .acting_as(&TestUser { id: 7 })
+        .with_session(login_session(7))
+        .await;
+    page.assert_ok();
+    // A different path is refused.
+    app.get(format!(
+        "/oauth/authorize?client_id={}&redirect_uri=http://127.0.0.1:9000/other&response_type=code&state=xyz&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256",
+        client.id
+    ))
+    .acting_as(&TestUser { id: 7 })
+    .with_session(login_session(7))
+    .await
+    .assert_status(400);
+    // A different loopback host is refused.
+    app.get(format!(
+        "/oauth/authorize?client_id={}&redirect_uri=http://localhost:9000/callback&response_type=code&state=xyz&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256",
+        client.id
+    ))
+    .acting_as(&TestUser { id: 7 })
+    .with_session(login_session(7))
+    .await
+    .assert_status(400);
 }
 
 #[laravel::test(app = create)]
@@ -1803,13 +2048,23 @@ async fn oidc_no_id_token_without_openid_scope(app: Application) {
     assert!(body["access_token"].as_str().is_some());
 }
 
-#[laravel::test(app = create_with_jwt_key)]
+#[laravel::test(app = create_with_oidc_scopes)]
 async fn oidc_userinfo_returns_sub_and_hook_claims(app: Application) {
     // OIDC Core §5.3: UserInfo returns at least `sub`; an app that
     // registers a claims hook adds its profile claims. Both GET and
     // POST answer. A client-credentials token (no user) is refused.
+    // The token carries `openid profile email`, so the hook's `name`
+    // and `email` claims are released (OIDC Core §5.4).
     let (client, secret) = make_client(&app).await;
-    let body = oidc_code_pair(&app, client.id, &secret, 7, Some("openid"), None).await;
+    let body = oidc_code_pair(
+        &app,
+        client.id,
+        &secret,
+        7,
+        Some("openid%20profile%20email"),
+        None,
+    )
+    .await;
     let access_token = body["access_token"].as_str().unwrap().to_string();
 
     // No hook registered: only `sub`.
@@ -1858,6 +2113,126 @@ async fn oidc_userinfo_returns_sub_and_hook_claims(app: Application) {
         )
         .await
         .assert_status(401);
+}
+
+#[laravel::test(app = create_with_oidc_scopes)]
+async fn userinfo_filters_claims_by_granted_scopes(app: Application) {
+    // OIDC Core §5.4: UserInfo releases a claim only for a scope
+    // the token carries. A hook claim for an ungranted scope is
+    // dropped, and a claim with no standard mapping (a custom claim)
+    // is dropped too. `sub` is always present.
+    let (client, secret) = make_client(&app).await;
+    let passport = app.resolve::<Passport>().await;
+    passport.set_userinfo_claims(|user_id| async move {
+        json!({
+            "name": format!("User {user_id}"),
+            "email": "user@example.com",
+            "custom_claim": "not-standard",
+            "sub": "forged",
+        })
+    });
+
+    // Token with only `openid`: only `sub`.
+    let body = oidc_code_pair(&app, client.id, &secret, 7, Some("openid"), None).await;
+    let userinfo = app
+        .get("/oauth/userinfo")
+        .header(
+            "authorization",
+            format!("Bearer {}", body["access_token"].as_str().unwrap()),
+        )
+        .await;
+    userinfo.assert_ok();
+    assert_eq!(userinfo.json(), json!({ "sub": "7" }));
+
+    // Token with `openid profile email`: `name` and `email` are
+    // released, but the custom claim is still dropped.
+    let body = oidc_code_pair(
+        &app,
+        client.id,
+        &secret,
+        7,
+        Some("openid%20profile%20email"),
+        None,
+    )
+    .await;
+    let userinfo = app
+        .get("/oauth/userinfo")
+        .header(
+            "authorization",
+            format!("Bearer {}", body["access_token"].as_str().unwrap()),
+        )
+        .await;
+    userinfo.assert_ok();
+    assert_eq!(
+        userinfo.json(),
+        json!({ "sub": "7", "name": "User 7", "email": "user@example.com" })
+    );
+}
+
+#[laravel::test(app = create)]
+async fn userinfo_requires_openid_scope(app: Application) {
+    // A token without the `openid` scope is refused at UserInfo
+    // with 403 insufficient_scope (OIDC Core §5.3: the scope is
+    // required to access the endpoint).
+    let (client, secret) = make_client(&app).await;
+    let (access_token, _) = authorization_code_pair(&app, client.id, &secret, 7).await;
+    let userinfo = app
+        .get("/oauth/userinfo")
+        .header("authorization", format!("Bearer {access_token}"))
+        .await;
+    userinfo.assert_status(403);
+    assert_eq!(userinfo.json()["error"], "insufficient_scope");
+}
+
+#[laravel::test(app = create)]
+async fn userinfo_rejects_invalid_user(app: Application) {
+    // The user validator runs at UserInfo too: a token for a user
+    // the app no longer recognises is refused with 401.
+    let (client, secret) = make_client(&app).await;
+    let body = oidc_code_pair(&app, client.id, &secret, 7, Some("openid"), None).await;
+    let access_token = body["access_token"].as_str().unwrap().to_string();
+    let passport = app.resolve::<Passport>().await;
+    passport.set_user_validator(|user_id| async move { user_id != 7 });
+    let userinfo = app
+        .get("/oauth/userinfo")
+        .header("authorization", format!("Bearer {access_token}"))
+        .await;
+    userinfo.assert_status(401);
+    assert_eq!(userinfo.json()["error"], "invalid_token");
+}
+
+#[laravel::test(app = create_with_dpop)]
+async fn userinfo_rejects_dpop_token_as_bearer(app: Application) {
+    // RFC 9449 §7.1: a DPoP-bound token presented as a plain bearer
+    // token is refused at UserInfo with 401; with a valid DPoP
+    // proof for the same key it is accepted.
+    let (client, secret) = make_client(&app).await;
+    let (n, e) = dpop_key(&app).await;
+    let access_token = dpop_oidc_code_pair(&app, client.id, &secret, 7).await;
+    let userinfo = app
+        .get("/oauth/userinfo")
+        .header("authorization", format!("Bearer {access_token}"))
+        .await;
+    userinfo.assert_status(401);
+    assert_eq!(userinfo.json()["error"], "invalid_dpop_proof");
+
+    let proof = dpop_proof(
+        TEST_JWT_PRIVATE_KEY_PEM,
+        &n,
+        &e,
+        "GET",
+        "http://localhost/oauth/userinfo",
+        now_secs(),
+        &unique_jti(),
+        Some(&dpop_ath(&access_token)),
+    );
+    let userinfo = app
+        .get("/oauth/userinfo")
+        .header("authorization", format!("Bearer {access_token}"))
+        .header("dpop", proof)
+        .await;
+    userinfo.assert_ok();
+    assert_eq!(userinfo.json()["sub"], "7");
 }
 
 #[laravel::test(app = create_with_jwt_key)]
@@ -2227,6 +2602,7 @@ async fn per_client_lifetimes_are_used(app: Application) {
                 refresh_token_minutes: None,
                 allowed_scopes: None,
                 skip_consent: None,
+                resource_server: None,
             },
         )
         .await
@@ -2264,6 +2640,7 @@ async fn per_client_lifetimes_are_used(app: Application) {
                 refresh_token_minutes: None,
                 allowed_scopes: None,
                 skip_consent: None,
+                resource_server: None,
             },
         )
         .await
@@ -2294,6 +2671,7 @@ async fn per_client_allowed_scopes_restrict_requests(app: Application) {
                 refresh_token_minutes: None,
                 allowed_scopes: Some(vec!["read".to_string()]),
                 skip_consent: None,
+                resource_server: None,
             },
         )
         .await
@@ -2362,6 +2740,7 @@ async fn per_client_allowed_scopes_restrict_requests(app: Application) {
                     refresh_token_minutes: None,
                     allowed_scopes: Some(vec!["admin".to_string()]),
                     skip_consent: None,
+                    resource_server: None,
                 },
             )
             .await
@@ -2974,6 +3353,74 @@ async fn dpop_code_pair(
         body["refresh_token"].as_str().unwrap().to_string(),
         dpop_thumbprint(&n, &e),
     )
+}
+
+/// Run the authorization-code flow with a DPoP proof and the
+/// `openid` scope, and return the bound access token. Like
+/// `dpop_code_pair`, but the token carries `openid`, so it can be
+/// used at UserInfo.
+async fn dpop_oidc_code_pair(
+    app: &Application,
+    client_id: i64,
+    secret: &str,
+    user_id: i64,
+) -> String {
+    let (n, e) = dpop_key(app).await;
+    let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+    let authorize_url = format!(
+        "/oauth/authorize?client_id={client_id}&redirect_uri=https://app.example/callback&response_type=code&state=xyz&scope=openid&code_challenge={challenge}&code_challenge_method=S256"
+    );
+    let page = app
+        .get(&authorize_url)
+        .acting_as(&TestUser { id: user_id })
+        .with_session(login_session(user_id))
+        .await;
+    page.assert_ok();
+    let token = csrf_token_from(&page.text());
+    let decision = app
+        .post("/oauth/authorize")
+        .acting_as(&TestUser { id: user_id })
+        .with_cookies_from(&page)
+        .header("x-csrf-token", &token)
+        .form(vec![
+            ("client_id", client_id.to_string()),
+            ("redirect_uri", "https://app.example/callback".to_string()),
+            ("state", "xyz".to_string()),
+            ("decision", "allow".to_string()),
+        ])
+        .await;
+    decision.assert_redirect();
+    let location = decision.header("location").unwrap().to_string();
+    let code = query_value(&location, "code").expect("a code in the redirect");
+    let proof = dpop_proof(
+        TEST_JWT_PRIVATE_KEY_PEM,
+        &n,
+        &e,
+        "POST",
+        "http://localhost/oauth/token",
+        now_secs(),
+        &unique_jti(),
+        None,
+    );
+    let exchanged = app
+        .post("/oauth/token")
+        .header("dpop", proof)
+        .form(vec![
+            ("grant_type", "authorization_code".to_string()),
+            ("client_id", client_id.to_string()),
+            ("client_secret", secret.to_string()),
+            ("code", code),
+            ("redirect_uri", "https://app.example/callback".to_string()),
+            (
+                "code_verifier",
+                "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_string(),
+            ),
+        ])
+        .await;
+    exchanged.assert_ok();
+    let body = exchanged.json();
+    assert_eq!(body["token_type"], "DPoP");
+    body["access_token"].as_str().unwrap().to_string()
 }
 
 /// Introspect a token as its client and return the body.
@@ -4593,6 +5040,42 @@ async fn dynamic_registration_full_cycle(app: Application) {
         .assert_status(401);
 }
 
+#[laravel::test(app = create_with_rate_limit)]
+async fn register_client_routes_are_throttled(app: Application) {
+    // The per-client registration routes (RFC 7592) are throttled
+    // like the register endpoint: routes with equal throttles share
+    // each client's count, so the POST to register plus two GETs
+    // use up the 3-per-minute allowance and the third GET is 429.
+    let response = app
+        .post("/oauth/register")
+        .form(vec![
+            ("client_name", "Throttled App".to_string()),
+            ("redirect_uris", "https://app.example/callback".to_string()),
+        ])
+        .await;
+    response.assert_status(201);
+    let body = response.json();
+    let client_id = body["client_id"].as_str().unwrap().to_string();
+    let registration_token = body["registration_access_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let read = app
+        .get(format!("/oauth/register/{client_id}"))
+        .header("authorization", format!("Bearer {registration_token}"))
+        .await;
+    read.assert_ok();
+    let read = app
+        .get(format!("/oauth/register/{client_id}"))
+        .header("authorization", format!("Bearer {registration_token}"))
+        .await;
+    read.assert_ok();
+    app.get(format!("/oauth/register/{client_id}"))
+        .header("authorization", format!("Bearer {registration_token}"))
+        .await
+        .assert_status(429);
+}
+
 #[laravel::test(app = create)]
 async fn dynamic_registration_validates_redirect_uris(app: Application) {
     // Step 8: a registration with an invalid redirect URI is refused.
@@ -5051,6 +5534,68 @@ async fn audit_trail_records_refresh_reuse(app: Application) {
     assert!(
         !events.is_empty(),
         "a refresh_reuse_detected row was recorded"
+    );
+}
+
+#[laravel::test(app = create)]
+async fn code_replay_revokes_the_issued_pair(app: Application) {
+    // RFC 6749 section 4.1.2: replaying an authorization code that
+    // already issued a pair revokes the pair and records the replay.
+    let (client, secret) = make_client(&app).await;
+    let code = authorization_code(&app, client.id, 7).await;
+    let exchange = |code: &str| {
+        app.post("/oauth/token").form(vec![
+            ("grant_type", "authorization_code".to_string()),
+            ("client_id", client.id.to_string()),
+            ("client_secret", secret.clone()),
+            ("code", code.to_string()),
+            ("redirect_uri", "https://app.example/callback".to_string()),
+            (
+                "code_verifier",
+                "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_string(),
+            ),
+        ])
+    };
+    let first = exchange(&code).await;
+    first.assert_ok();
+    let access_token = first.json()["access_token"].as_str().unwrap().to_string();
+    let refresh_token = first.json()["refresh_token"].as_str().unwrap().to_string();
+
+    // Present the same code again: the exchange is refused.
+    let replay = exchange(&code).await;
+    replay.assert_status(400);
+    assert_eq!(replay.json()["error"], "invalid_grant");
+
+    // The original access token no longer validates.
+    let introspection = introspect_token(&app, client.id, &secret, &access_token).await;
+    assert_eq!(introspection["active"], false);
+    // The original refresh token is rejected too.
+    app.post("/oauth/token")
+        .form(vec![
+            ("grant_type", "refresh_token".to_string()),
+            ("refresh_token", refresh_token),
+            ("client_id", client.id.to_string()),
+            ("client_secret", secret.clone()),
+        ])
+        .await
+        .assert_status(400);
+
+    // The replay was recorded in the audit trail.
+    let passport = app.resolve::<Passport>().await;
+    let events = passport
+        .list_audit_events(
+            rupirate_passport::AuditFilter {
+                event: Some("auth_code_replay_detected".to_string()),
+                client_id: Some(client.id),
+                user_id: Some(7),
+            },
+            10,
+        )
+        .await
+        .unwrap();
+    assert!(
+        !events.is_empty(),
+        "an auth_code_replay_detected row was recorded"
     );
 }
 

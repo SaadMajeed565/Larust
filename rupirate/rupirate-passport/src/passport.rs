@@ -225,9 +225,15 @@ pub(crate) fn expiry_unix(now: i64, minutes: u64) -> (u64, i64) {
 }
 
 /// A redirect URI is valid when it is an absolute URL the server will
-/// send a code to: `https`, or `http` only on localhost (for
-/// development), with no fragment (a code appended after `#` never
-/// reaches the client — A-L6) and no whitespace.
+/// send a code to: `https`, or `http` only on loopback (localhost,
+/// 127.0.0.1, [::1], any port) for development, with no fragment (a
+/// code appended after `#` never reaches the client) and no
+/// whitespace. Dangerous schemes (`javascript:`, `data:`, `file:`,
+/// `vbscript:`) and plain `http` to a non-loopback host are never
+/// accepted. This is the strict check, used for the JWKS URI, the
+/// logout URIs, and the sector identifier too. Client redirect URIs
+/// go through [`valid_client_redirect_uri`] instead, which also
+/// allows private-use schemes for public clients.
 /// `pub(crate)` so the unit tests in `src/tests.rs` can exercise it
 /// directly (the public API validates redirect URIs through
 /// `create_client`, which is also covered by an integration test).
@@ -236,6 +242,14 @@ pub(crate) fn valid_redirect_uri(uri: &str) -> bool {
         return false;
     }
     if uri.contains('#') || uri.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let lower = uri.to_ascii_lowercase();
+    if lower.starts_with("javascript:")
+        || lower.starts_with("data:")
+        || lower.starts_with("file:")
+        || lower.starts_with("vbscript:")
+    {
         return false;
     }
     if let Some(rest) = uri.strip_prefix("https://") {
@@ -247,7 +261,64 @@ pub(crate) fn valid_redirect_uri(uri: &str) -> bool {
     if let Some(rest) = uri.strip_prefix("http://127.0.0.1") {
         return rest.is_empty() || rest.starts_with(':') || rest.starts_with('/');
     }
+    if let Some(rest) = uri.strip_prefix("http://[::1]") {
+        return rest.is_empty() || rest.starts_with(':') || rest.starts_with('/');
+    }
     false
+}
+
+/// Whether `uri` is a valid redirect URI for a client (RFC 8252).
+/// It accepts everything [`valid_redirect_uri`] accepts, plus
+/// private-use (custom) schemes — but only for public clients, and
+/// only reverse-domain style: the scheme must contain a dot, for
+/// example `com.example.app:/callback`. Bare schemes such as
+/// `myapp://` are rejected, because any app on the device can claim
+/// them and intercept the code; a reverse-domain scheme is unique by
+/// construction. Confidential clients never get a custom scheme: a
+/// secret inside an app whose scheme any other app can claim is not
+/// a secret.
+pub(crate) fn valid_client_redirect_uri(uri: &str, is_public: bool) -> bool {
+    if valid_redirect_uri(uri) {
+        return true;
+    }
+    if !is_public {
+        return false;
+    }
+    if uri.is_empty() || uri.len() > MAX_REDIRECT_URI_LEN {
+        return false;
+    }
+    if uri.contains('#') || uri.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Some(colon) = uri.find(':') else {
+        return false;
+    };
+    let scheme = &uri[..colon];
+    let rest = &uri[colon + 1..];
+    if rest.is_empty() {
+        return false;
+    }
+    if !scheme
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+    {
+        return false;
+    }
+    if !scheme
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
+    {
+        return false;
+    }
+    if !scheme.contains('.') {
+        return false;
+    }
+    // The scheme is known, and it is not a reserved one.
+    !matches!(
+        scheme.to_ascii_lowercase().as_str(),
+        "http" | "https" | "javascript" | "data" | "file" | "vbscript"
+    )
 }
 
 /// Why an OAuth request failed, with the error code the token endpoint
@@ -688,6 +759,11 @@ pub struct ClientOptions {
     /// authorize. `None` means "follow the default" (do not skip).
     /// Only for apps you control and trust.
     pub skip_consent: Option<bool>,
+    /// Whether this client is a resource server allowed to
+    /// introspect other clients' tokens. `None` means "follow the
+    /// default" (not a resource server). Only for services you
+    /// control and trust.
+    pub resource_server: Option<bool>,
 }
 
 /// What happened when a user answered a device authorization
@@ -1203,6 +1279,58 @@ impl Passport {
         }
     }
 
+    /// Filter UserInfo claims by the token's granted scopes (OIDC
+    /// Core §5.4). `sub` is always included. The standard mapping
+    /// is: `profile` releases the profile claims (`name`,
+    /// `family_name`, `given_name`, `middle_name`, `nickname`,
+    /// `preferred_username`, `profile`, `picture`, `website`,
+    /// `gender`, `birthdate`, `zoneinfo`, `locale`, `updated_at`),
+    /// `email` releases `email` and `email_verified`, `address`
+    /// releases `address`, and `phone` releases `phone_number` and
+    /// `phone_number_verified`. A claim that maps to no granted
+    /// scope is dropped, and so is a claim with no standard mapping
+    /// (a custom claim). Wildcard scopes count: a token with `*`
+    /// releases everything.
+    pub(crate) fn filter_userinfo_claims(
+        claims: serde_json::Value,
+        token: &AccessToken,
+    ) -> serde_json::Value {
+        const PROFILE: &[&str] = &[
+            "name",
+            "family_name",
+            "given_name",
+            "middle_name",
+            "nickname",
+            "preferred_username",
+            "profile",
+            "picture",
+            "website",
+            "gender",
+            "birthdate",
+            "zoneinfo",
+            "locale",
+            "updated_at",
+        ];
+        const EMAIL: &[&str] = &["email", "email_verified"];
+        const ADDRESS: &[&str] = &["address"];
+        const PHONE: &[&str] = &["phone_number", "phone_number_verified"];
+        let serde_json::Value::Object(object) = claims else {
+            return serde_json::Value::Object(serde_json::Map::new());
+        };
+        let mut kept = serde_json::Map::new();
+        for (name, value) in object {
+            let allowed = name == "sub"
+                || (PROFILE.contains(&name.as_str()) && token.token_can("profile"))
+                || (EMAIL.contains(&name.as_str()) && token.token_can("email"))
+                || (ADDRESS.contains(&name.as_str()) && token.token_can("address"))
+                || (PHONE.contains(&name.as_str()) && token.token_can("phone"));
+            if allowed {
+                kept.insert(name, value);
+            }
+        }
+        serde_json::Value::Object(kept)
+    }
+
     /// Register the app's user validator hook, after the service was
     /// constructed (for a provider-constructed `Passport`, resolve it
     /// once at boot and call this). The hook receives a user id and
@@ -1466,6 +1594,14 @@ impl Passport {
     /// The old key stays in the store (and the JWKS) until
     /// [`Passport::retire_signing_key`] removes it, so tokens signed
     /// with it keep verifying. See the README's rotation procedure.
+    ///
+    /// This key lives only in this process's memory: it is lost on
+    /// restart and is not shared with other instances. It is a
+    /// runtime convenience for a single instance, not a rotation
+    /// mechanism. The real rotation is a config change: set
+    /// `PASSPORT_JWT_PRIVATE_KEY_PEM` to the new key and put the old
+    /// key's public PEM in `PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM`,
+    /// then restart (every instance, with the same values).
     pub fn add_signing_key(&self, private_pem: &str) -> Result<String, PassportError> {
         let keys = crate::jwt::load_keypair(private_pem, "")?;
         let kid = keys.kid.clone();
@@ -1490,6 +1626,13 @@ impl Passport {
     /// tokens are never signed). Returns whether a key was retired.
     /// The last remaining key cannot be retired — the server must
     /// always have a signing key.
+    ///
+    /// Like [`Passport::add_signing_key`], this only affects this
+    /// process's in-memory key store: a key retired here is still
+    /// present in every other instance (and returns on restart,
+    /// since the store is rebuilt from config). Retire a key for
+    /// real by removing its public PEM from
+    /// `PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM` and restarting.
     pub fn retire_signing_key(&self, kid: &str) -> Result<bool, PassportError> {
         let mut guard = self
             .jwt_keys
@@ -1657,7 +1800,11 @@ impl Passport {
     /// required and bounded; every redirect URI must be an absolute
     /// URL the server may send a code to (https, or http on localhost),
     /// with no fragment and no duplicates.
-    fn validate_client_input(name: &str, redirect_uris: &[String]) -> Result<(), PassportError> {
+    fn validate_client_input(
+        name: &str,
+        redirect_uris: &[String],
+        is_public: bool,
+    ) -> Result<(), PassportError> {
         if name.trim().is_empty() {
             return Err(PassportError::InvalidRequest(
                 "the client name is required".into(),
@@ -1670,9 +1817,9 @@ impl Passport {
         }
         let mut seen: Vec<&str> = Vec::new();
         for uri in redirect_uris {
-            if !valid_redirect_uri(uri) {
+            if !valid_client_redirect_uri(uri, is_public) {
                 return Err(PassportError::InvalidRequest(format!(
-                    "`{uri}` isn't a valid redirect URI (https, or http on localhost, no fragment)"
+                    "`{uri}` isn't a valid redirect URI (https, http on loopback, or — for public clients — a reverse-domain custom scheme like com.example.app:/cb; no fragment)"
                 )));
             }
             if seen.contains(&uri.as_str()) {
@@ -1717,7 +1864,8 @@ impl Passport {
         personal_access: bool,
         options: ClientOptions,
     ) -> laravel::Result<(Client, String)> {
-        Self::validate_client_input(name, redirect_uris)
+        // A confidential client (it has a secret): no custom scheme.
+        Self::validate_client_input(name, redirect_uris, false)
             .map_err(|error| laravel::Error::msg(error.to_string()))?;
         if let Some(allowed) = options.allowed_scopes.as_deref() {
             self.validate_scopes(allowed)
@@ -1732,6 +1880,7 @@ impl Passport {
             .as_deref()
             .map(|scopes| scopes.join(","));
         let skip_consent = options.skip_consent.unwrap_or(false);
+        let resource_server = options.resource_server.unwrap_or(false);
         let id = db::table("oauth_clients")
             .insert_get_id(
                 db::values! {
@@ -1747,6 +1896,7 @@ impl Passport {
                     allowed_scopes: allowed_scopes,
                     secret_encrypted: secret_encrypted,
                     skip_consent: skip_consent,
+                    resource_server: resource_server,
                 },
                 "id",
             )
@@ -1774,6 +1924,7 @@ impl Passport {
                 backchannel_logout_uri: None,
                 post_logout_redirect_uris: Vec::new(),
                 skip_consent,
+                resource_server,
                 secret_encrypted,
             },
             secret,
@@ -1807,7 +1958,9 @@ impl Passport {
         redirect_uris: &[String],
         options: ClientOptions,
     ) -> laravel::Result<Client> {
-        Self::validate_client_input(name, redirect_uris)
+        // A public client (no secret): reverse-domain custom schemes
+        // are allowed, so a native app can register its scheme.
+        Self::validate_client_input(name, redirect_uris, true)
             .map_err(|error| laravel::Error::msg(error.to_string()))?;
         if let Some(allowed) = options.allowed_scopes.as_deref() {
             self.validate_scopes(allowed)
@@ -1817,6 +1970,8 @@ impl Passport {
             .allowed_scopes
             .as_deref()
             .map(|scopes| scopes.join(","));
+        let skip_consent = options.skip_consent.unwrap_or(false);
+        let resource_server = options.resource_server.unwrap_or(false);
         let id = db::table("oauth_clients")
             .insert_get_id(
                 db::values! {
@@ -1830,7 +1985,8 @@ impl Passport {
                     access_token_minutes: options.access_token_minutes.map(i64::try_from).transpose().map_err(|_| laravel::Error::msg("access_token_minutes is too large"))?,
                     refresh_token_minutes: options.refresh_token_minutes.map(i64::try_from).transpose().map_err(|_| laravel::Error::msg("refresh_token_minutes is too large"))?,
                     allowed_scopes: allowed_scopes,
-                    skip_consent: options.skip_consent.unwrap_or(false),
+                    skip_consent: skip_consent,
+                    resource_server: resource_server,
                 },
                 "id",
             )
@@ -1856,7 +2012,8 @@ impl Passport {
             frontchannel_logout_uri: None,
             backchannel_logout_uri: None,
             post_logout_redirect_uris: Vec::new(),
-            skip_consent: options.skip_consent.unwrap_or(false),
+            skip_consent,
+            resource_server,
             secret_encrypted: false,
         })
     }
@@ -1876,9 +2033,10 @@ impl Passport {
 
     /// Change a client's name and/or redirect URIs. A field left as
     /// `None` is unchanged. The new values are validated exactly as
-    /// at creation (redirect URIs must be https, or http on
-    /// localhost, with no fragment and no duplicates). Returns the
-    /// updated client, or an error when the client does not exist.
+    /// at creation (https, http on loopback, or — for public clients
+    /// — a reverse-domain custom scheme, with no fragment and no
+    /// duplicates). Returns the updated client, or an error when the
+    /// client does not exist.
     /// Per-client lifetimes and allowed scopes change through
     /// [`Passport::update_client_options`].
     pub async fn update_client(
@@ -1899,7 +2057,7 @@ impl Passport {
             client.name = name.to_owned();
         }
         if let Some(redirect_uris) = redirect_uris.as_deref() {
-            Self::validate_client_input(&client.name, redirect_uris)
+            Self::validate_client_input(&client.name, redirect_uris, !client.is_confidential())
                 .map_err(|error| laravel::Error::msg(error.to_string()))?;
             client.redirect_uris = redirect_uris.to_vec();
         }
@@ -1936,6 +2094,9 @@ impl Passport {
         if let Some(skip_consent) = options.skip_consent {
             client.skip_consent = skip_consent;
         }
+        if let Some(resource_server) = options.resource_server {
+            client.resource_server = resource_server;
+        }
         let allowed_scopes = client
             .allowed_scopes
             .as_deref()
@@ -1947,6 +2108,7 @@ impl Passport {
                 refresh_token_minutes: client.refresh_token_minutes.map(i64::try_from).transpose().map_err(|_| laravel::Error::msg("refresh_token_minutes is too large"))?,
                 allowed_scopes: allowed_scopes,
                 skip_consent: client.skip_consent,
+                resource_server: client.resource_server,
             })
             .await?;
         Ok(client)
@@ -1965,6 +2127,26 @@ impl Passport {
         db::table("oauth_clients")
             .filter(db::col("id").eq(id))
             .update(db::values! { skip_consent: skip_consent })
+            .await?;
+        Ok(())
+    }
+
+    /// Mark a client as a resource server, or unmark it. A resource
+    /// server may introspect tokens issued to other clients; without
+    /// the flag, a token only answers to the client it was issued
+    /// to. Only for services you control and trust — see
+    /// [`Client::resource_server`].
+    pub async fn set_client_resource_server(
+        &self,
+        id: i64,
+        resource_server: bool,
+    ) -> laravel::Result<()> {
+        let Some(_) = self.find_client(id).await? else {
+            return Err(laravel::Error::msg(format!("no client with ID {id}")));
+        };
+        db::table("oauth_clients")
+            .filter(db::col("id").eq(id))
+            .update(db::values! { resource_server: resource_server })
             .await?;
         Ok(())
     }
@@ -2290,6 +2472,20 @@ impl Passport {
             ));
         }
         if row.revoked {
+            // A replay of a code that already issued a pair is a
+            // compromise (RFC 6749 section 4.1.2): revoke the family
+            // the code minted and record it, whoever presents it.
+            if let Some(family_id) = row.family_id.as_deref() {
+                let _ = self.revoke_family(family_id).await;
+                self.record_audit(
+                    "auth_code_replay_detected",
+                    Some(client.id),
+                    Some(row.user_id),
+                    None,
+                    serde_json::json!({ "family_id": family_id }),
+                )
+                .await;
+            }
             return Err(PassportError::InvalidGrant(
                 "the authorization code was already used".into(),
             ));
@@ -2365,9 +2561,12 @@ impl Passport {
         let code_resource = row.resource.clone();
         let code_acr = row.acr.clone();
         let pair = db::transaction(async |tx| {
+            // The claim also writes the family back to the code row
+            // in the same conditional update, so the claim and the
+            // family write are atomic.
             let claimed = laravel::db::query!(
                 tx,
-                "UPDATE oauth_auth_codes SET revoked = true WHERE id = {code_id} AND revoked = false"
+                "UPDATE oauth_auth_codes SET revoked = true, family_id = {family_id} WHERE id = {code_id} AND revoked = false"
             )
             .update()
             .await?;
@@ -2399,6 +2598,28 @@ impl Passport {
         .await
         .map_err(|error| PassportError::Storage(error.to_string()))?;
         let Some(mut pair) = pair else {
+            // The conditional update affected zero rows: another
+            // exchange claimed the code first. Re-read the code row
+            // to get the family the winning exchange wrote, then
+            // revoke it and record the replay.
+            let row = db::table("oauth_auth_codes")
+                .filter(db::col("id").eq(code_id.clone()))
+                .first::<AuthCodeRow>()
+                .await
+                .map_err(|error| PassportError::Storage(error.to_string()))?;
+            if let Some(row) = row {
+                if let Some(family_id) = row.family_id.as_deref() {
+                    let _ = self.revoke_family(family_id).await;
+                    self.record_audit(
+                        "auth_code_replay_detected",
+                        Some(client.id),
+                        Some(row.user_id),
+                        None,
+                        serde_json::json!({ "family_id": family_id }),
+                    )
+                    .await;
+                }
+            }
             return Err(PassportError::InvalidGrant(
                 "the authorization code was already used".into(),
             ));
@@ -4527,6 +4748,7 @@ impl Passport {
                 backchannel_logout_uri: None,
                 post_logout_redirect_uris: Vec::new(),
                 skip_consent: false,
+                resource_server: false,
                 secret_encrypted: false,
             }),
             "aud": client_id.to_string(),
@@ -4597,7 +4819,12 @@ impl Passport {
         if params.redirect_uris.is_empty() {
             return Err(laravel::Error::msg("at least one redirect URI is required"));
         }
-        Self::validate_client_input(&name, &params.redirect_uris)
+        let method = params
+            .token_endpoint_auth_method
+            .as_deref()
+            .unwrap_or("client_secret_basic");
+        let public = method == "none";
+        Self::validate_client_input(&name, &params.redirect_uris, public)
             .map_err(|error| laravel::Error::msg(error.to_string()))?;
         let supported = self.grant_types_supported();
         if let Some(grants) = params.grant_types.as_deref() {
@@ -4618,10 +4845,6 @@ impl Passport {
                 }
             }
         }
-        let method = params
-            .token_endpoint_auth_method
-            .as_deref()
-            .unwrap_or("client_secret_basic");
         if !self
             .token_endpoint_auth_methods_supported()
             .iter()
@@ -4645,7 +4868,6 @@ impl Passport {
                 ));
             }
         }
-        let public = method == "none";
         let (client, secret) = if public {
             let client = self
                 .create_public_client(&name, None, &params.redirect_uris)

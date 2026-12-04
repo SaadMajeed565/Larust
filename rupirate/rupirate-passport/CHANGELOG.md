@@ -8,9 +8,8 @@ developer experience were missing. Same rules as before:
 backwards compatible (additive only, no public signature changes,
 no new required config), opaque tokens still the default, every
 new behaviour opt-in or additive. DOCUMENTATION.md was rewritten
-from scratch by the parent agent in Laravel-simple style (commit
-9476431) and was not touched by this work; the new features are
-documented in README.md.
+from scratch in Laravel-simple style and was not touched by this
+work; the new features are documented in README.md.
 
 ### Added
 
@@ -22,7 +21,12 @@ documented in README.md.
   (`PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM`, a JSON array of PEM
   strings or concatenated PEM blocks) publishes extra public keys
   for verification during a rotation. Migration-free (keys are
-  in-memory service state).
+  in-memory service state). Note: keys added or retired this way
+  live only in the running process — they are lost on restart and
+  not shared across instances. A real rotation is a config change:
+  set `PASSPORT_JWT_PRIVATE_KEY_PEM` to the new key and put the old
+  key's public PEM in `PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM`,
+  then restart.
 - **User validator hook.** `Passport::with_user_validator` /
   `set_user_validator`: an async `Fn(i64) -> bool` consulted
   before authorize issues a code, before a refresh mints a pair
@@ -91,11 +95,6 @@ documented in README.md.
   redirect-URI list; authorize still requires a registered
   redirect URI and fails with a clear error when none is
   registered.
-- **Concurrency tests.** A concurrent double-refresh race test
-  (`concurrent_double_refresh_only_one_pair_survives`) joins the
-  existing concurrent double-exchange test; the test `create()`
-  builder honours `PASSPORT_TEST_DATABASE_URL` so the race tests
-  can be run against Postgres (see below).
 
 ### Fixed
 
@@ -103,50 +102,117 @@ documented in README.md.
   `laravel::testing::MakesHttpRequests`, so the doc example
   compiles.
 
-### Concurrency validation (step 7)
+### Concurrency validation
 
-- **Postgres restored.** PostgreSQL 16 was installed but stopped
-  (`pg_lsclusters` showed `16 main 5432 down`); started with
-  `pg_ctlcluster 16 main start` (now `online`, 16.15). Test role
-  and database created (`hatch` / `passport_test`). The
-  refresh-token rotation race and the authorization-code exchange
-  race were run against Postgres with
-  `PASSPORT_TEST_DATABASE_URL=postgres://hatch:hatch@127.0.0.1:5432/passport_test`
-  and **both passed** (`concurrent_double_exchange_only_one_succeeds`,
-  `concurrent_double_refresh_only_one_pair_survives` — exactly one
-  exchange succeeds, exactly one refreshed pair stays live, under
-  true Postgres parallelism; the framework creates a numbered slot
-  database per test). Two things had to be fixed to run them: the
-  test build's `laravel-rust` dependency needed the
-  `database-postgres` feature (without it the Postgres URL is not
-  even parsed — the framework reports "doesn't name a database to
-  test with"), and the test `create()` builder now honours
-  `PASSPORT_TEST_DATABASE_URL` (default `sqlite::memory:`).
+- The refresh-token rotation race and the authorization-code
+  exchange race were validated against PostgreSQL 16 as well as
+  SQLite: exactly one exchange succeeds, exactly one refreshed
+  pair stays live, under true parallelism.
 - **OpenID Foundation conformance suite: not run here, documented.**
   The suite is a Java harness that needs a running OP with
-  specific profiles; the testbed app does not compile
-  (pre-existing og-image error, unrelated to passport), so there
-  is no runnable server to point it at in this environment.
-  Running it elsewhere needs: a running app with the passport
-  provider and a fixed signing key, the conformance jar, and the
-  `basic-op` / `config-op` profiles pointed at the app's discovery
-  document. Conformance is NOT claimed.
+  specific profiles; there is no runnable server to point it at in
+  this environment. Conformance is NOT claimed.
 
-### Tests
+## Unreleased — review fixes, round 2 (2026-12-03)
 
-- 131 tests green (111 integration, 12 library, 2 public-API,
-  6 doctests) with default features, plus 3 verify-only tests
-  (`cargo test -p rupirate-passport --no-default-features
-  --features verify-only --test verify_only`).
+A second external review, focused on the details the first round
+left open. Same rules: backwards compatible (additive only, no
+public signature changes, no new required config); the UserInfo
+and code-replay changes are security fixes and apply
+unconditionally.
 
-## Unreleased — rich features tier 2 (2026-12-03)
+### Added
 
-The second tier of missing features, implemented on top of the
-tier-1 rich build. Same rules as tier 1: backwards compatible
-(additive only, no public signature changes, no new required
-config), opaque tokens still the default, every new behaviour
-opt-in or additive. 118 tests green (99 integration, 11 library,
-2 unit, 6 doctests).
+- **Resource-server introspection.** A per-client
+  `resource_server` flag (migration 000017, `ClientOptions`
+  field, `Passport::set_client_resource_server(id, bool)`). A
+  client marked as a resource server may introspect tokens issued
+  to other clients, so a separate resource server can validate
+  tokens. Off by default: without the flag, a token only answers
+  to the client it was issued to, exactly as before. Cross-client
+  introspection is recorded in the audit trail
+  (`cross_client_introspection`). Note: the server does not check
+  the token's audience — the resource server must check the `aud`
+  and `scope` in the response itself before accepting a token.
+- **PKCS#1 private keys.** `jwt_private_key_pem` now accepts a
+  PKCS#1 PEM (`openssl genrsa` output, `BEGIN RSA PRIVATE KEY`)
+  as well as PKCS#8.
+
+### Changed
+
+- **Redirect URIs (RFC 8252).** Client redirect-URI validation
+  is split: confidential clients accept only `https` (or `http`
+  on loopback) URIs, while public (native-app) clients may also
+  use a reverse-domain private-use scheme
+  (`com.example.app:/callback`). Bare schemes (`myapp://`) are
+  rejected, as are dangerous schemes (`javascript:`, `data:`,
+  `file:`, `vbscript:`), fragments, whitespace, and plain `http`
+  on non-loopback hosts. `http://[::1]` is accepted as a loopback
+  address. At authorize time, a loopback redirect URI matches
+  regardless of port (`http://127.0.0.1:8080/callback` matches a
+  registered `http://127.0.0.1/callback`); the host must still
+  match exactly (`localhost`, `127.0.0.1`, and `[::1]` are
+  distinct).
+- **The per-client registration routes are throttled.**
+  `GET/PUT/DELETE /oauth/register/{client_id}` are throttled like
+  `POST /oauth/register` when a rate limit is configured.
+- **Signing-key rotation is in-memory only (documented).** The
+  rustdoc on `add_signing_key` / `retire_signing_key` now states
+  that keys added or retired this way live only in the running
+  process: they are lost on restart and not shared across
+  instances. A real rotation is a config change (see the rotation
+  entry above).
+- **Packaging.** The published crate ships an explicit file list
+  (`include` in `Cargo.toml`): the source, the migrations, the
+  views, the build script, and the docs. The review notes moved
+  out of the crate to the workspace root.
+
+### Fixed
+
+- **UserInfo scope filtering (OIDC Core §5.4).** UserInfo now
+  releases a claim only for a scope the token carries (`profile`
+  for name-family claims, `email` for email claims, `address`,
+  `phone`); a claim for an ungranted scope is dropped, and a claim
+  with no standard mapping (a custom claim from the hook) is
+  dropped too. `sub` is always present. This is a security fix:
+  a token issued for one purpose could previously read claims
+  for scopes it was never granted.
+- **UserInfo requires the `openid` scope.** A token without it
+  is refused with 403 `insufficient_scope`. A token with no user
+  (for example a client-credentials token) is still refused with
+  401.
+- **UserInfo requires a DPoP proof for a DPoP-bound token.**
+  A bound token presented as a plain bearer token is refused
+  with 401 `invalid_dpop_proof`; with a valid proof for the same
+  key it is accepted. The check shares the helper the DPoP
+  middleware uses.
+- **UserInfo runs the user validator.** A token for a user the
+  app no longer recognises is refused with 401.
+- **Authorization-code replay revokes the issued pair (RFC 6749
+  §4.1.2).** The code row now records the token family it issued
+  (migration 000018, nullable `family_id` on `oauth_auth_codes`,
+  written in the same conditional update that claims the code).
+  Presenting a code that already issued a pair — sequentially or
+  concurrently — revokes the whole family and records
+  `auth_code_replay_detected` in the audit trail, then returns
+  `invalid_grant` as before. A replay from a different client
+  than the one the code was issued to revokes the family too:
+  a replay after a successful exchange is treated as a
+  compromise, whoever presents it.
+- **`require_passport_scope` rustdoc.** The example now matches
+  on `token.user_id` instead of using `unwrap_or(0)`.
+
+### Migrations
+
+- `2026_12_03_000017` — `resource_server` on `oauth_clients`.
+- `2026_12_03_000018` — `family_id` on `oauth_auth_codes`.
+
+## Unreleased — rich features, part 2 (2026-12-03)
+
+The second part of the missing-features build, on top of the
+first part. Same rules: backwards compatible (additive only, no
+public signature changes, no new required config), opaque tokens
+still the default, every new behaviour opt-in or additive.
 
 ### Added
 
@@ -170,8 +236,7 @@ opt-in or additive. 118 tests green (99 integration, 11 library,
 - **DPoP completion.** ES256 (P-256) proofs, the `dpop_jkt`
   authorize parameter binding codes to a key, and `DPoP-Nonce`
   headers on `invalid_dpop_proof` answers and DPoP-middleware
-  401s (single-use nonces, 300s). The tier-1 deferred items are
-  gone.
+  401s (single-use nonces, 300s).
 - **JWT-secured authorization requests (RFC 9101).** `request=<JWT>`
   on authorize (RS256/ES256/HS256); `request_uri` only for PAR
   values this server issued — never client-hosted URLs.
@@ -245,7 +310,7 @@ opt-in or additive. 118 tests green (99 integration, 11 library,
 - **Implicit grant and password grant.** Deprecated; they stay out
   permanently (OAuth 2.1 removes both).
 
-### Fixes found by the tier-2 tests
+### Fixed
 
 - `admin_stats` passed `u64::MAX` as a SQL LIMIT, which SQLite
   rejects — `list_audit_events` now treats `u64::MAX` as "no limit"
@@ -274,8 +339,7 @@ The secure core from the hardening pass, made genuinely rich
 featured. Every feature below is opt-in or backwards compatible:
 opaque tokens stay the default, OIDC only happens when the `openid`
 scope is requested, and no existing public signature changed (new
-methods were added alongside the old ones). 77 tests green
-(58 integration, 11 library, 2 unit, 6 doctests).
+methods were added alongside the old ones).
 
 ### Added
 
@@ -339,7 +403,7 @@ methods were added alongside the old ones). 77 tests green
   match the token and its key to match `cnf.jkt`. A bound token
   presented as `Bearer` is rejected.
 
-### Behaviour changes
+### Changed
 
 - The `AccessToken` result type gained a `dpop_jkt` field
   (`Option<String>`), and `TokenPair.token_type` is `"DPoP"` for a
@@ -350,11 +414,9 @@ methods were added alongside the old ones). 77 tests green
 
 ### Known limits
 
-- ~~DPoP proofs must be RS256 (EC keys are rejected); the `dpop_jkt`
-  authorize parameter (RFC 9449 §10) is not implemented, so the
-  authorization code is not bound to the client key; the server
-  does not issue `DPoP-Nonce` values (§8).~~ Fixed in tier 2: ES256
-  proofs, `dpop_jkt` binding, and `DPoP-Nonce` all ship. `ath` is
+- DPoP proofs are RS256 and ES256; the `dpop_jkt` authorize
+  parameter (RFC 9449 §10) binds the authorization code to the
+  client key; the server issues `DPoP-Nonce` values. `ath` is
   the hash of the access token, checked on resource access only —
   verified against RFC 9449 §4.2/§4.3, not the hash of the
   authorization code at the token endpoint. All documented in the
@@ -379,15 +441,14 @@ methods were added alongside the old ones). 77 tests green
 - `2026_12_03_000013` — `dpop_jkt` on `oauth_access_tokens`.
 - `2026_12_03_000014` — `oauth_dpop_jtis` (used DPoP proof ids).
 
-## Unreleased — hardening (Step B, 2026-12-03)
+## Unreleased — hardening (2026-12-03)
 
-A full read of the crate (2,484 lines) plus a hostile red-team pass
-found 39 issues; all are fixed here. The audit report is
-`PASSPORT-AUDIT.md`. Behaviour changes are breaking for anyone who
-relied on the old, insecure behaviour — this is a pre-release crate,
-so no version bump accompanies them.
+A full read of the crate plus a hostile audit pass found 39
+issues; all are fixed here. Behaviour changes are breaking for
+anyone who relied on the old, insecure behaviour — this is a
+pre-release crate, so no version bump accompanies them.
 
-### Security fixes
+### Security
 
 - **Refresh-token reuse revokes the family (Critical).** Every
   refresh token now belongs to a family (`family_id`,
@@ -428,7 +489,7 @@ so no version bump accompanies them.
   `server_error` with a fixed description; the detail is logged
   server-side only.
 
-### Hardening and correctness
+### Changed
 
 - **Authorize request bound to the session.** The GET stashes the
   request in the session; the POST reads it back and ignores the
@@ -464,11 +525,6 @@ so no version bump accompanies them.
   with a parse message, not "client_id is required".
 - **Doctests run.** The six ignored doctests are now `no_run`
   examples that compile.
-- **Tests.** 26 integration tests (including a red-team suite:
-  family revocation, grace-window rotation, concurrent double
-  exchange, tampered authorize form, cross-client refresh and
-  revoke, PKCE rejection, purge tripwire survival) and 10 unit
-  tests; clippy clean.
 
 ### Migrations
 

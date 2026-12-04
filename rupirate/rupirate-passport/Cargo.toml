@@ -6,6 +6,22 @@ license.workspace = true
 repository = "https://github.com/SaadMajeed565/Larust"
 description = "A full OAuth2 server for Laravel Rust: authorization codes (+PKCE), client credentials, refresh tokens, personal access tokens, scopes, revocation and introspection (laravel/passport for Rust)."
 keywords = ["laravel", "laravel-rust", "oauth2", "passport", "auth"]
+# What ships in the published crate. `build.rs` is real (it tells
+# cargo to re-run when the migrations change); `database/` holds
+# the migrations (embedded at compile time by `migrations!`) and
+# `resources/` the views (embedded by `laravel::embed!`). There is
+# no `views/` or `migrations/` at the crate root. `tests/` is not
+# shipped: consumers do not run this crate's tests.
+include = [
+    "src/**/*",
+    "database/**/*",
+    "resources/**/*",
+    "build.rs",
+    "README.md",
+    "CHANGELOG.md",
+    "DOCUMENTATION.md",
+    "LICENSE",
+]
 
 [lib]
 name = "rupirate_passport"

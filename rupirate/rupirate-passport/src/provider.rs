@@ -193,23 +193,47 @@ impl ServiceProvider for PassportServiceProvider {
                         .middleware(throttle.clone());
                     route
                         .post(&format!("{prefix}/bc-authorize"), crate::http::bc_authorize)
+                        .middleware(throttle.clone());
+                    // The per-client registration routes (RFC 7592)
+                    // are client-authenticated like the register
+                    // endpoint, and throttled the same way — a
+                    // stolen registration token must not let an
+                    // attacker read or delete the client without
+                    // limit.
+                    route
+                        .get(
+                            &format!("{prefix}/register/{{client_id}}"),
+                            crate::http::register_get,
+                        )
+                        .middleware(throttle.clone());
+                    route
+                        .put(
+                            &format!("{prefix}/register/{{client_id}}"),
+                            crate::http::register_update,
+                        )
+                        .middleware(throttle.clone());
+                    route
+                        .delete(
+                            &format!("{prefix}/register/{{client_id}}"),
+                            crate::http::register_delete,
+                        )
                         .middleware(throttle);
                 } else {
                     route.post(&format!("{prefix}/register"), crate::http::register);
                     route.post(&format!("{prefix}/bc-authorize"), crate::http::bc_authorize);
+                    route.get(
+                        &format!("{prefix}/register/{{client_id}}"),
+                        crate::http::register_get,
+                    );
+                    route.put(
+                        &format!("{prefix}/register/{{client_id}}"),
+                        crate::http::register_update,
+                    );
+                    route.delete(
+                        &format!("{prefix}/register/{{client_id}}"),
+                        crate::http::register_delete,
+                    );
                 }
-                route.get(
-                    &format!("{prefix}/register/{{client_id}}"),
-                    crate::http::register_get,
-                );
-                route.put(
-                    &format!("{prefix}/register/{{client_id}}"),
-                    crate::http::register_update,
-                );
-                route.delete(
-                    &format!("{prefix}/register/{{client_id}}"),
-                    crate::http::register_delete,
-                );
                 route.get(
                     &format!("{prefix}/admin/clients"),
                     crate::http::admin_clients,

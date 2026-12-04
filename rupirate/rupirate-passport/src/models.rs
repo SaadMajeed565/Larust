@@ -67,6 +67,12 @@ pub struct Client {
     /// must still be authenticated. Only for apps you control and
     /// trust — a third-party client with this flag is a hole.
     pub skip_consent: bool,
+    /// Whether this client is a resource server allowed to
+    /// introspect other clients' tokens. Off by default: without
+    /// the flag, a token only answers to the client it was issued
+    /// to. Only for services you control and trust — a resource
+    /// server can read the details of any token it introspects.
+    pub resource_server: bool,
     /// Whether the stored secret is encrypted (AES-256-GCM) rather
     /// than a SHA-256 hash. Recorded for parity with the row; the
     /// check itself reads the `enc:v1:` prefix on the stored value.
@@ -74,11 +80,52 @@ pub struct Client {
     pub(crate) secret_encrypted: bool,
 }
 
+/// Split a loopback `http` URI into (scheme, host, port, path).
+/// Returns `None` when the URI is not a loopback `http` URI. The
+/// host is one of `localhost`, `127.0.0.1`, or `[::1]`; the port is
+/// the port when one is present, else `None`; the path is the part
+/// after the host and port, or empty when absent.
+fn split_loopback_uri(uri: &str) -> Option<(&str, &str, Option<&str>, &str)> {
+    let rest = uri.strip_prefix("http://")?;
+    let (host, after) = match rest.find([':', '/']) {
+        Some(index) => (&rest[..index], &rest[index..]),
+        None => (rest, ""),
+    };
+    if host != "localhost" && host != "127.0.0.1" && host != "[::1]" {
+        return None;
+    }
+    let (port, path) = if let Some(after_port) = after.strip_prefix(':') {
+        match after_port.find('/') {
+            Some(index) => (Some(&after_port[..index]), &after_port[index..]),
+            None => (Some(after_port), ""),
+        }
+    } else {
+        (None, after)
+    };
+    Some(("http", host, port, path))
+}
+
 impl Client {
     /// Whether `redirect_uri` is one of the client's registered URIs.
-    /// An exact match is required — no prefix or pattern matching.
+    /// An exact match is required — no prefix or pattern matching —
+    /// except for loopback URIs (RFC 8252 section 7.3): a loopback
+    /// redirect URI matches a registered loopback URI with the same
+    /// scheme, host, and path, whatever the port, because a native
+    /// app may listen on any ephemeral port the operating system
+    /// gives it at the time of the request.
     pub fn allows_redirect_uri(&self, redirect_uri: &str) -> bool {
-        self.redirect_uris.iter().any(|uri| uri == redirect_uri)
+        if self.redirect_uris.iter().any(|uri| uri == redirect_uri) {
+            return true;
+        }
+        let Some((scheme, host, _, path)) = split_loopback_uri(redirect_uri) else {
+            return false;
+        };
+        self.redirect_uris.iter().any(|uri| {
+            let Some((held_scheme, held_host, _, held_path)) = split_loopback_uri(uri) else {
+                return false;
+            };
+            held_scheme == scheme && held_host == host && held_path == path
+        })
     }
 
     /// Whether the client is confidential (has a secret). Public
@@ -259,6 +306,11 @@ pub(crate) struct ClientRow {
     /// migration 000016; older rows read as false.
     #[allow(dead_code)]
     pub skip_consent: Option<bool>,
+    /// Whether the client is a resource server allowed to
+    /// introspect other clients' tokens. Added by migration
+    /// 000017; older rows read as false.
+    #[allow(dead_code)]
+    pub resource_server: Option<bool>,
 }
 
 impl fmt::Debug for ClientRow {
@@ -322,6 +374,7 @@ impl From<ClientRow> for Client {
                 .map(|json| serde_json::from_str(json).unwrap_or_default())
                 .unwrap_or_default(),
             skip_consent: row.skip_consent.unwrap_or(false),
+            resource_server: row.resource_server.unwrap_or(false),
             secret_encrypted: row.secret_encrypted.unwrap_or(false),
         }
     }
@@ -413,6 +466,10 @@ pub(crate) struct AuthCodeRow {
     pub revoked: bool,
     pub nonce: Option<String>,
     pub auth_time: Option<i64>,
+    /// The token family the code issued (written back at claim
+    /// time), or `None` for a code that never issued a pair.
+    /// Used to revoke the family when the code is replayed.
+    pub family_id: Option<String>,
     /// The DPoP key thumbprint the code is bound to (RFC 9449 §10).
     pub dpop_jkt: Option<String>,
     /// The rich authorization details (RFC 9396), as JSON text.

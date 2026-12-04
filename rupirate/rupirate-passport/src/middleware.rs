@@ -6,7 +6,6 @@ use laravel::container::Inject;
 use laravel::http::{IntoResponse, Json, Next, Request, Response, StatusCode};
 use serde_json::json;
 
-use crate::dpop::dpop_hash;
 use crate::models::AccessToken;
 use crate::passport::Passport;
 
@@ -122,33 +121,25 @@ pub async fn require_passport_dpop(
         .await);
     };
     let bound = bound.to_owned();
-    let Some(proof) = request.header("dpop") else {
-        return Ok(dpop_unauthorized_with_nonce(&passport, "a DPoP proof is required").await);
-    };
-    let proof = proof.to_owned();
+    let proof = request.header("dpop").map(str::to_owned);
     // `ath` is the hash of the presented token (RFC 9449 §4.3
     // check 12), and `htu` is this request's URL without query or
-    // fragment — exactly what `validate_dpop_proof` checks.
-    let expected_ath = dpop_hash(token);
-    let validated = passport
-        .validate_dpop_proof(
-            &proof,
+    // fragment — exactly what `validate_dpop_proof` checks. The
+    // proof check is shared with UserInfo (see
+    // `validate_dpop_for_token`).
+    let _validated = match passport
+        .validate_dpop_for_token(
+            token,
+            &bound,
+            proof.as_deref(),
             request.method().as_str(),
             &request.url(),
-            Some(&expected_ath),
         )
-        .await;
-    let validated = match validated {
+        .await
+    {
         Ok(proof) => proof,
-        Err(error) => return Ok(dpop_unauthorized_with_nonce(&passport, &error.to_string()).await),
+        Err(error) => return Ok(dpop_unauthorized_with_nonce(&passport, &error).await),
     };
-    if validated.jkt != bound {
-        return Ok(dpop_unauthorized_with_nonce(
-            &passport,
-            "the DPoP proof's key is not the key the token is bound to",
-        )
-        .await);
-    }
     request.extensions_mut().insert(access);
     Ok(next.run(request).await)
 }
@@ -164,7 +155,10 @@ pub async fn require_passport_dpop(
 /// // reads the validated token from the request extensions.
 /// pub async fn notes(request: Request) -> String {
 ///     let token = request.extension::<AccessToken>().unwrap();
-///     format!("user {}", token.user_id.unwrap_or(0))
+///     match token.user_id {
+///         Some(user_id) => format!("user {user_id}"),
+///         None => "client token".to_string(),
+///     }
 /// }
 /// ```
 #[laravel::http::middleware]

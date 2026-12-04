@@ -283,6 +283,36 @@ impl Passport {
             }
         }
     }
+
+    /// Validate the DPoP proof presented with a DPoP-bound token:
+    /// the proof must be for this request (method and URL), its
+    /// `ath` must be the hash of the token, and its key thumbprint
+    /// must match the token's bound `cnf.jkt`. Call only when the
+    /// token is DPoP-bound. Returns the validated proof, or an
+    /// error message. Shared by the DPoP middleware and by
+    /// UserInfo, which both reject a DPoP-bound token presented
+    /// without a valid proof.
+    pub(crate) async fn validate_dpop_for_token(
+        &self,
+        token: &str,
+        bound_jkt: &str,
+        proof: Option<&str>,
+        method: &str,
+        url: &str,
+    ) -> Result<DpopProof, String> {
+        let Some(proof) = proof else {
+            return Err("a DPoP proof is required".to_string());
+        };
+        let expected_ath = dpop_hash(token);
+        let validated = self
+            .validate_dpop_proof(proof, method, url, Some(&expected_ath))
+            .await
+            .map_err(|error| error.to_string())?;
+        if validated.jkt != bound_jkt {
+            return Err("the DPoP proof's key is not the key the token is bound to".to_string());
+        }
+        Ok(validated)
+    }
 }
 
 /// Whether the proof's embedded JWK carries a private-key member

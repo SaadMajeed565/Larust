@@ -1795,6 +1795,34 @@ pub async fn userinfo(passport: Inject<Passport>, request: Request) -> laravel::
             "the token is unknown, revoked, or expired",
         )));
     };
+    // A DPoP-bound token presented as a plain bearer token is
+    // rejected: the binding only holds when a fresh proof for the
+    // same key is presented with the request (RFC 9449 §7.1), the
+    // same check the DPoP middleware runs.
+    if let Some(bound) = token.dpop_jkt.as_deref() {
+        let proof = request.header("dpop").map(str::to_owned);
+        let error = passport
+            .validate_dpop_for_token(
+                bearer,
+                bound,
+                proof.as_deref(),
+                request.method().as_str(),
+                &request.url(),
+            )
+            .await
+            .err();
+        if let Some(message) = error {
+            return Ok(no_store(
+                oauth_error_code(401, "invalid_dpop_proof", &message).with_header(
+                    "www-authenticate",
+                    format!("DPoP error=\"invalid_dpop_proof\", error_description=\"{message}\""),
+                ),
+            ));
+        }
+    }
+    // UserInfo acts for a user, so a token with no user is refused
+    // first; then the `openid` scope is required (OIDC Core §5.3):
+    // a token for another purpose must not get the user's profile.
     let Some(user_id) = token.user_id else {
         return Ok(no_store(oauth_error_code(
             401,
@@ -1802,7 +1830,26 @@ pub async fn userinfo(passport: Inject<Passport>, request: Request) -> laravel::
             "the token acts for no user",
         )));
     };
-    let mut claims = passport.userinfo_claims_for(user_id).await;
+    if !token.token_can("openid") {
+        return Ok(no_store(oauth_error_code(
+            403,
+            "insufficient_scope",
+            "the token does not carry the openid scope",
+        )));
+    }
+    // A deleted or suspended user makes the token unusable here,
+    // the same check introspection runs.
+    if !passport.user_valid(user_id).await {
+        return Ok(no_store(oauth_error_code(
+            401,
+            "invalid_token",
+            "the user is no longer valid (deleted or suspended)",
+        )));
+    }
+    let claims = passport.userinfo_claims_for(user_id).await;
+    // Only claims for scopes the token carries are released (OIDC
+    // Core §5.4); the rest of the hook's claims are dropped.
+    let mut claims = crate::passport::Passport::filter_userinfo_claims(claims, &token);
     // The server's `sub` always wins over anything the hook returned.
     // It is the pairwise subject when `subject_type` is `pairwise`,
     // so it matches the `sub` in the id_token for the same client.
@@ -1962,20 +2009,38 @@ pub async fn introspect(passport: Inject<Passport>, request: Request) -> laravel
             ))));
         }
     };
-    // A token only answers to its own client.
+    // A token only answers to its own client — unless the calling
+    // client is a resource server, which may introspect any token
+    // (a separate resource server validating tokens). A resource
+    // server must check the `aud` and `scope` in the response
+    // itself before accepting a token.
     if introspection.active && introspection.client_id != Some(client.id) {
-        introspection = crate::passport::Introspection {
-            active: false,
-            client_id: None,
-            user_id: None,
-            scope: None,
-            exp: None,
-            token_type: None,
-            cnf: None,
-            aud: None,
-            act: None,
-            authorization_details: None,
-        };
+        if client.resource_server {
+            // Cross-client introspection by a resource server:
+            // audit it, so the trail shows who read whose token.
+            passport
+                .record_audit(
+                    "cross_client_introspection",
+                    Some(client.id),
+                    introspection.user_id,
+                    None,
+                    serde_json::json!({"token_client_id": introspection.client_id}),
+                )
+                .await;
+        } else {
+            introspection = crate::passport::Introspection {
+                active: false,
+                client_id: None,
+                user_id: None,
+                scope: None,
+                exp: None,
+                token_type: None,
+                cnf: None,
+                aud: None,
+                act: None,
+                authorization_details: None,
+            };
+        }
     }
     Ok(no_store(
         (StatusCode::OK, Json(introspection)).into_response(),
