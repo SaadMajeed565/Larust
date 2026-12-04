@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 — 2026-12-04
+
+- Docs only, no code changed. The README now shows the path dependency
+  without the `/rupirate/` folder (`rupirate-sanctum = { path = "../rupirate-sanctum" }`),
+  the testbed mention is removed, and the install section now walks
+  through the full migration detail plus a Commands section
+  (`laravel sanctum:prune-expired`).
+
 ## 0.1.0 — 2026-12-04
 
 First release.

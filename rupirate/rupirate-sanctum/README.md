@@ -20,18 +20,19 @@ From crates.io:
 
 ```toml
 [dependencies]
-rupirate-sanctum = "0.1.0"
+rupirate-sanctum = "0.1.1"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>, use the path dependency:
 
 ```toml
 [dependencies]
-rupirate-sanctum = { path = "../rupirate/rupirate-sanctum" }
+rupirate-sanctum = { path = "../rupirate-sanctum" }
 ```
 
-The path is relative to your app's `Cargo.toml`. The testbed, a sibling of the `rupirate/` checkout, uses exactly this form. An app inside the `rupirate/` folder would use `../rupirate-sanctum` instead.
+The path is relative to your app's `Cargo.toml`.
 
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
@@ -39,8 +40,16 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-Run the app's migrations once. The provider registers the
-`personal_access_tokens` table migration.
+Then run `migrate` once. The package ships 2 migration files:
+`2026_12_02_000000_create_personal_access_tokens_table.rs`, which
+creates the `personal_access_tokens` table, and
+`2026_12_04_000001_add_personal_access_token_indexes.rs`, which adds
+the indexes the token lookups need, on
+`(tokenable_type, tokenable_id)` and on `expires_at`. The table
+columns are `id`, `tokenable_type`, `tokenable_id`, `name`, `token`
+(unique), `abilities`, `last_used_at`, `expires_at`, `created_at`,
+and `updated_at`. The framework's migrations are forward-only, so
+there is no down migration.
 
 ## Usage
 
@@ -109,9 +118,16 @@ the user, so it cannot touch another user's token.
 `revoke_all_for_type` is the escape hatch for tokens orphaned by a
 user-model move or a deleted user (see Security).
 
-```bash
-laravel sanctum:prune-expired
+## Commands
+
+```console
+$ laravel sanctum:prune-expired
 ```
+
+`sanctum:prune-expired` deletes every expired token and prints how
+many were pruned. Run it on a schedule, daily is enough. Tokens
+without an expiry are never pruned. The same thing is available in
+code as `Sanctum::prune_expired()`.
 
 ## Configuration
 

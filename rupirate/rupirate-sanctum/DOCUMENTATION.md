@@ -38,17 +38,17 @@ Add the crate to your app's `Cargo.toml`. From crates.io:
 
 ```toml
 [dependencies]
-rupirate-sanctum = "0.1.0"
+rupirate-sanctum = "0.1.1"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>, use the path dependency:
 
 ```toml
 [dependencies]
-rupirate-sanctum = { path = "../rupirate/rupirate-sanctum" }
+rupirate-sanctum = { path = "../rupirate-sanctum" }
 ```
 
-The path is relative to your app's `Cargo.toml`. The testbed, a sibling of the `rupirate/` checkout, uses exactly this form. An app inside the `rupirate/` folder would use `../rupirate-sanctum` instead.
+The path is relative to your app's `Cargo.toml`.
 
 ### Register the provider
 

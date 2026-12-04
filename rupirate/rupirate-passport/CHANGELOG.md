@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4 — 2026-12-04
+
+- Docs only, no code changed. The README no longer carries the stale
+  brand-rename warning. The brand is final as `rupirate`, so there is
+  nothing to warn about.
+
 ## 0.1.3 — 2026-12-04
 
 - The GitHub repo was renamed from `SaadMajeed565/Larust` to `SaadMajeed565/rupirate`. The `repository` field and every GitHub link in the README and the guide now point at the new name. No code changed.

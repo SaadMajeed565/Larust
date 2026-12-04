@@ -58,7 +58,7 @@ Add the crate to your app's `Cargo.toml` from crates.io:
 
 ```toml
 [dependencies]
-rupirate-passport = "0.1.3"
+rupirate-passport = "0.1.4"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>, use the path dependency:
@@ -2255,4 +2255,4 @@ take the place of the PHP callbacks.
 ## Upgrade
 
 The crate is named `rupirate-passport`, and it is on crates.io.
-Install it with `rupirate-passport = "0.1.3"`.
+Install it with `rupirate-passport = "0.1.4"`.

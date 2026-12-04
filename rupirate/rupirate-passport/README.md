@@ -12,7 +12,7 @@ Add the crate to your app from crates.io:
 
 ```toml
 [dependencies]
-rupirate-passport = "0.1.3"
+rupirate-passport = "0.1.4"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>, use the path dependency:
