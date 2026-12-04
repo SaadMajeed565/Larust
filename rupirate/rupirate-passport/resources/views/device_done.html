@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Device {% if approved %}authorized{% else %}denied{% endif %}</title>
+</head>
+<body>
+  <main>
+    {% if approved %}
+    <h1>Device authorized</h1>
+    <p>You approved the device for code {{ user_code }}. It can now sign in. You can close this page.</p>
+    {% else %}
+    <h1>Device denied</h1>
+    <p>You denied the device for code {{ user_code }}. It will not be signed in.</p>
+    {% endif %}
+  </main>
+</body>
+</html>

@@ -54,7 +54,7 @@ pub async fn make_package(
 
     let dir = match path {
         Some(path) => {
-            if path.as_os_str().as_encoded_bytes().contains(&0) {
+            if path.as_bytes().contains(&0) {
                 return Err(laravel::Error::msg(
                     "path must not contain NUL bytes",
                 ));

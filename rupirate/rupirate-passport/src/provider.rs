@@ -2,25 +2,33 @@
 //!
 //! Install it in an application with:
 //!
-//! ```ignore
+//! ```no_run
+//! use laravel::Application;
+//! use rupirate_passport::PassportServiceProvider;
+//!
 //! Application::configure().with_providers(|providers| {
-//!     providers.add(rupirate_passport::PassportServiceProvider);
-//! })
+//!     providers.add(PassportServiceProvider);
+//! });
 //! ```
 //!
-//! Then resolve [`Passport`](crate::passport::Passport) from the
+//! Then resolve [`Passport`] from the
 //! container, run `migrate` once so the `oauth_*` tables exist, and
 //! protect routes with
 //! [`authenticate_with_passport`](crate::middleware::authenticate_with_passport).
 
+use laravel::auth::Authenticate;
 use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
+use laravel::http::middleware::Throttle;
 
 use crate::commands::{CreateClient, CreateToken};
 use crate::config::PassportConfig;
 use crate::passport::Passport;
 
+/// Install the passport package: register the config section, the
+/// [`Passport`] service, the `/oauth` routes (unless `routes` is
+/// false), the migrations, and the `passport:*` commands.
 pub struct PassportServiceProvider;
 
 impl ServiceProvider for PassportServiceProvider {
@@ -41,18 +49,174 @@ impl ServiceProvider for PassportServiceProvider {
         let config = app.config().section::<PassportConfig>().clone();
         if config.routes {
             let prefix = config.prefix.clone();
+            // The authorize routes run behind the framework's
+            // `Authenticate` middleware (R-H3): it validates the
+            // session — including the fingerprint — before the
+            // handlers ever read it, so a password change invalidates
+            // the session at the authorize screen, exactly as it does
+            // at any other protected route. Apps that register the
+            // routes themselves (`routes = false`) must add this
+            // middleware too; the README's manual-registration example
+            // shows it.
             app.routing().web(move |route| {
-                route.get(&format!("{prefix}/authorize"), crate::http::authorize_get);
-                route.post(&format!("{prefix}/authorize"), crate::http::authorize_post);
+                route
+                    .get(&format!("{prefix}/authorize"), crate::http::authorize_get)
+                    .middleware(Authenticate);
+                route
+                    .post(&format!("{prefix}/authorize"), crate::http::authorize_post)
+                    .middleware(Authenticate);
+                // The device verification page is a web route too:
+                // the user types the code in a browser, behind the
+                // same session auth as the authorize page.
+                route
+                    .get(&format!("{prefix}/device"), crate::http::device_get)
+                    .middleware(Authenticate);
+                route
+                    .post(&format!("{prefix}/device"), crate::http::device_post)
+                    .middleware(Authenticate);
+                // RP-initiated logout (OIDC) needs no session auth:
+                // the id_token_hint identifies the session. The
+                // session-management iframe needs the session cookie,
+                // so it lives in the web group too, without
+                // `Authenticate`. Consent revocation is a session
+                // action, like the authorize page.
+                route.get(&format!("{prefix}/logout"), crate::http::logout);
+                route.get(
+                    &format!("{prefix}/check_session"),
+                    crate::http::check_session,
+                );
+                route
+                    .post(
+                        &format!("{prefix}/consent/revoke"),
+                        crate::http::consent_revoke,
+                    )
+                    .middleware(Authenticate);
+                // User-facing token management (session auth, JSON
+                // API — the app builds its settings UI on top of
+                // it): the user's own tokens and authorized apps.
+                route
+                    .get(&format!("{prefix}/tokens"), crate::http::user_tokens)
+                    .middleware(Authenticate);
+                route
+                    .post(
+                        &format!("{prefix}/tokens/{{id}}/revoke"),
+                        crate::http::user_token_revoke,
+                    )
+                    .middleware(Authenticate);
+                route
+                    .get(
+                        &format!("{prefix}/authorized-apps"),
+                        crate::http::authorized_apps,
+                    )
+                    .middleware(Authenticate);
+                route
+                    .post(
+                        &format!("{prefix}/authorized-apps/{{client_id}}/revoke"),
+                        crate::http::authorized_app_revoke,
+                    )
+                    .middleware(Authenticate);
             });
             let prefix = config.prefix.clone();
+            let rate_limit = config.token_rate_limit_per_minute;
             // The token endpoints take no middleware group: they are
             // machine-to-machine routes, with no session and no CSRF
             // check. (The `api` group would prefix them with `/api`.)
+            // They are throttled per client (by IP address) so a
+            // stolen client id cannot be brute-forced without limit
+            // (A-M4). A limit of 0 disables the throttle.
             app.routing().routes(move |route| {
-                route.post(&format!("{prefix}/token"), crate::http::token);
-                route.post(&format!("{prefix}/revoke"), crate::http::revoke);
-                route.post(&format!("{prefix}/introspect"), crate::http::introspect);
+                if rate_limit > 0 {
+                    let throttle = Throttle::per_minute(rate_limit);
+                    route
+                        .post(&format!("{prefix}/token"), crate::http::token)
+                        .middleware(throttle.clone());
+                    route
+                        .post(&format!("{prefix}/revoke"), crate::http::revoke)
+                        .middleware(throttle.clone());
+                    route
+                        .post(&format!("{prefix}/introspect"), crate::http::introspect)
+                        .middleware(throttle.clone());
+                    // The device code endpoint is client-authenticated
+                    // like the token endpoint, and throttled the same
+                    // way (a stolen client id cannot mint device
+                    // codes without limit).
+                    route
+                        .post(&format!("{prefix}/device/code"), crate::http::device_code)
+                        .middleware(throttle.clone());
+                    // The pushed authorization request endpoint
+                    // (RFC 9126) is client-authenticated like the
+                    // token endpoint, and throttled the same way.
+                    route
+                        .post(&format!("{prefix}/par"), crate::http::par)
+                        .middleware(throttle);
+                } else {
+                    route.post(&format!("{prefix}/token"), crate::http::token);
+                    route.post(&format!("{prefix}/revoke"), crate::http::revoke);
+                    route.post(&format!("{prefix}/introspect"), crate::http::introspect);
+                    route.post(&format!("{prefix}/device/code"), crate::http::device_code);
+                    route.post(&format!("{prefix}/par"), crate::http::par);
+                }
+            });
+            // The JWKS lives at the app root, not under the package
+            // prefix: `/.well-known/jwks.json` is the standard
+            // location (RFC 8414 §3). It is public metadata — no
+            // authentication, no throttle. The RFC 8414 metadata
+            // lives next to the OIDC discovery document.
+            app.routing().routes(|route| {
+                route.get("/.well-known/jwks.json", crate::http::jwks);
+                route.get("/.well-known/openid-configuration", crate::http::discovery);
+                route.get(
+                    "/.well-known/oauth-authorization-server",
+                    crate::http::oauth_metadata,
+                );
+            });
+            // UserInfo is a bearer-authenticated API route, like the
+            // token endpoints: no session, no CSRF check. It answers
+            // both GET and POST (OIDC Core §5.3).
+            let prefix = config.prefix.clone();
+            app.routing().routes(move |route| {
+                route.get(&format!("{prefix}/userinfo"), crate::http::userinfo);
+                route.post(&format!("{prefix}/userinfo"), crate::http::userinfo);
+            });
+            // Dynamic registration (RFC 7591/7592) and CIBA
+            // (CIBA Core §7.1) are client-authenticated API routes,
+            // throttled like the token endpoint. The admin API is
+            // gated by its own token (see `admin_gate`); it is a
+            // JSON API, not an HTML dashboard.
+            let prefix = config.prefix.clone();
+            let rate_limit = config.token_rate_limit_per_minute;
+            app.routing().routes(move |route| {
+                if rate_limit > 0 {
+                    let throttle = Throttle::per_minute(rate_limit);
+                    route
+                        .post(&format!("{prefix}/register"), crate::http::register)
+                        .middleware(throttle.clone());
+                    route
+                        .post(&format!("{prefix}/bc-authorize"), crate::http::bc_authorize)
+                        .middleware(throttle);
+                } else {
+                    route.post(&format!("{prefix}/register"), crate::http::register);
+                    route.post(&format!("{prefix}/bc-authorize"), crate::http::bc_authorize);
+                }
+                route.get(
+                    &format!("{prefix}/register/{{client_id}}"),
+                    crate::http::register_get,
+                );
+                route.put(
+                    &format!("{prefix}/register/{{client_id}}"),
+                    crate::http::register_update,
+                );
+                route.delete(
+                    &format!("{prefix}/register/{{client_id}}"),
+                    crate::http::register_delete,
+                );
+                route.get(
+                    &format!("{prefix}/admin/clients"),
+                    crate::http::admin_clients,
+                );
+                route.get(&format!("{prefix}/admin/tokens"), crate::http::admin_tokens);
+                route.get(&format!("{prefix}/admin/stats"), crate::http::admin_stats);
+                route.get(&format!("{prefix}/admin/audit"), crate::http::admin_audit);
             });
         }
 

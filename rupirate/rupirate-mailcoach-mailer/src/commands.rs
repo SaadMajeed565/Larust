@@ -19,6 +19,6 @@ pub async fn send_test(console: &mut Console, to: String) -> laravel::Result<()>
         .to(to.as_str())
         .send(TestMail)
         .await?;
-    console.line(&format!("Test mail sent to {to} through Mailcoach."));
+    console.line(format!("Test mail sent to {to} through Mailcoach."));
     Ok(())
 }

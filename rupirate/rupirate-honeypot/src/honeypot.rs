@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
+use subtle::ConstantTimeEq;
 
 use crate::config::HoneypotConfig;
 
@@ -210,19 +211,13 @@ fn now_seconds() -> u64 {
 }
 
 /// Compare two byte strings without leaking, through timing, where they
-/// first differ: every byte is always examined (XOR-accumulate), so a
-/// wrong first byte takes as long as a wrong last byte. Length
-/// mismatches reject immediately — lengths are not secret here (the
-/// expected value is a fixed-length HMAC).
+/// first differ: every byte is always examined, so a wrong first byte
+/// takes as long as a wrong last byte. Delegates to the `subtle` crate,
+/// which returns `false` on a length mismatch — lengths are not secret
+/// here (the expected value is a fixed-length HMAC), matching the old
+/// hand-rolled copy.
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
+    a.ct_eq(b).unwrap_u8() == 1
 }
 
 #[cfg(test)]

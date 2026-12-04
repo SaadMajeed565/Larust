@@ -1,5 +1,485 @@
 # Changelog
 
+## Unreleased — external-review fixes (2026-12-03)
+
+Fixes from an external review of the passport crate: protocol
+coverage was judged more than enough, production hardening and
+developer experience were missing. Same rules as before:
+backwards compatible (additive only, no public signature changes,
+no new required config), opaque tokens still the default, every
+new behaviour opt-in or additive. DOCUMENTATION.md was rewritten
+from scratch by the parent agent in Laravel-simple style (commit
+9476431) and was not touched by this work; the new features are
+documented in README.md.
+
+### Added
+
+- **Signing key rotation.** The service holds a key store
+  (`add_signing_key(pem) -> kid`, `retire_signing_key(kid)`,
+  `current_signing_kid()`); new tokens are signed with the newest
+  key and the JWKS publishes every active public key. New config
+  `jwt_additional_public_keys_pem`
+  (`PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM`, a JSON array of PEM
+  strings or concatenated PEM blocks) publishes extra public keys
+  for verification during a rotation. Migration-free (keys are
+  in-memory service state).
+- **User validator hook.** `Passport::with_user_validator` /
+  `set_user_validator`: an async `Fn(i64) -> bool` consulted
+  before authorize issues a code, before a refresh mints a pair
+  (`invalid_grant` for a rejected user), before token exchange,
+  before device and CIBA approvals mint tokens, and at
+  introspection (rejected user → `active: false`). Without a hook,
+  nothing is checked. The `Authenticate` middleware alone does not
+  cover refresh/exchange/introspection — this closes that gap.
+- **`client_secret_jwt` fixed via encrypted secrets.** New config
+  `secret_encryption_key` (`PASSPORT_SECRET_ENCRYPTION_KEY`, a
+  32-byte base64 key): when set, new client secrets are stored
+  AES-256-GCM-encrypted (fresh nonce per secret) instead of
+  SHA-256-hashed, so the server can decrypt the secret and use the
+  RAW secret as the HMAC key, as the standard requires. Without
+  the key, `client_secret_jwt` is rejected with a clear error and
+  is not advertised in discovery/metadata. Migration
+  `2026_12_03_000016` adds `secret_encrypted` (and `skip_consent`,
+  below) to `oauth_clients`; existing hashed secrets stay hashed
+  and keep working for `client_secret_basic`/`client_secret_post`.
+  Losing the encryption key means rotating every encrypted
+  secret. The old "non-standard" caveat is removed.
+- **First-party `skip_consent` flag.** A column on
+  `oauth_clients` (migration 000016), a field on `ClientOptions`
+  and `Client`, and `Passport::set_client_skip_consent(id, bool)`.
+  When set, authorize skips the consent screen for that client
+  (the user must still be authenticated). First-party apps only —
+  a third-party client with this flag is a security hole.
+- **User-facing token management (session auth, JSON API).**
+  `GET /oauth/tokens`, `POST /oauth/tokens/{id}/revoke`,
+  `GET /oauth/authorized-apps`,
+  `POST /oauth/authorized-apps/{client_id}/revoke`, behind the
+  framework's `Authenticate` middleware. Service methods
+  `list_user_tokens`, `revoke_user_token`,
+  `list_authorized_clients`, `revoke_authorized_app`. Revoking an
+  authorized app kills its tokens and forgets its remembered
+  consent. No `last_used` is reported — the server does not record
+  token use.
+- **`Passport::acting_as(user_id, scopes)` test helper.** Issues
+  a real access token (personal-access lifetime, no refresh) for
+  app tests, ready for an `Authorization: Bearer` header.
+- **RFC 9207 `iss` in authorization responses.** Successful and
+  error authorize redirects now carry `iss=<issuer>`. Discovery
+  already advertised
+  `authorization_response_iss_parameter_supported`; it is now
+  actually true.
+- **Wildcard and default scopes.** A scope ending in `.*`
+  matches any scope in that namespace (`notes.*` satisfies
+  `notes.read`, not `billing.read`); a bare `*` matches
+  everything — in token checks and in scope validation. New
+  config `default_scopes` (`PASSPORT_DEFAULT_SCOPES`): granted
+  when a token request asks for no scope (client-credentials and
+  device grants; not token exchange, where empty means "inherit
+  the subject's scopes").
+- **Verify-only feature for resource servers.** `cargo` feature
+  `verify-only` exposes a `verify` module with no DB, no
+  migrations, no server code, and no framework: `JwtVerifier`
+  (JWKS from a URL or static JSON; verifies RS256 signature,
+  `iss`, `aud`, `exp`) and `IntrospectionClient`. Server-only
+  dependencies (`laravel-rust`, `aes-gcm`, `getrandom`, `hex`,
+  `log`, `rsa`, `sha2`, `subtle`) are now optional behind the
+  `server` feature, so a verify-only build does not pull them in.
+  Caveat: JWKS verification is offline and does not check
+  revocation — use introspection when revocation matters.
+- **Redirect URIs optional for client-credentials-only clients.**
+  `create_client` / `create_public_client` accept an empty
+  redirect-URI list; authorize still requires a registered
+  redirect URI and fails with a clear error when none is
+  registered.
+- **Concurrency tests.** A concurrent double-refresh race test
+  (`concurrent_double_refresh_only_one_pair_survives`) joins the
+  existing concurrent double-exchange test; the test `create()`
+  builder honours `PASSPORT_TEST_DATABASE_URL` so the race tests
+  can be run against Postgres (see below).
+
+### Fixed
+
+- **Doctest.** The `acting_as` doctest now imports
+  `laravel::testing::MakesHttpRequests`, so the doc example
+  compiles.
+
+### Concurrency validation (step 7)
+
+- **Postgres restored.** PostgreSQL 16 was installed but stopped
+  (`pg_lsclusters` showed `16 main 5432 down`); started with
+  `pg_ctlcluster 16 main start` (now `online`, 16.15). Test role
+  and database created (`hatch` / `passport_test`). The
+  refresh-token rotation race and the authorization-code exchange
+  race were run against Postgres with
+  `PASSPORT_TEST_DATABASE_URL=postgres://hatch:hatch@127.0.0.1:5432/passport_test`
+  and **both passed** (`concurrent_double_exchange_only_one_succeeds`,
+  `concurrent_double_refresh_only_one_pair_survives` — exactly one
+  exchange succeeds, exactly one refreshed pair stays live, under
+  true Postgres parallelism; the framework creates a numbered slot
+  database per test). Two things had to be fixed to run them: the
+  test build's `laravel-rust` dependency needed the
+  `database-postgres` feature (without it the Postgres URL is not
+  even parsed — the framework reports "doesn't name a database to
+  test with"), and the test `create()` builder now honours
+  `PASSPORT_TEST_DATABASE_URL` (default `sqlite::memory:`).
+- **OpenID Foundation conformance suite: not run here, documented.**
+  The suite is a Java harness that needs a running OP with
+  specific profiles; the testbed app does not compile
+  (pre-existing og-image error, unrelated to passport), so there
+  is no runnable server to point it at in this environment.
+  Running it elsewhere needs: a running app with the passport
+  provider and a fixed signing key, the conformance jar, and the
+  `basic-op` / `config-op` profiles pointed at the app's discovery
+  document. Conformance is NOT claimed.
+
+### Tests
+
+- 131 tests green (111 integration, 12 library, 2 public-API,
+  6 doctests) with default features, plus 3 verify-only tests
+  (`cargo test -p rupirate-passport --no-default-features
+  --features verify-only --test verify_only`).
+
+## Unreleased — rich features tier 2 (2026-12-03)
+
+The second tier of missing features, implemented on top of the
+tier-1 rich build. Same rules as tier 1: backwards compatible
+(additive only, no public signature changes, no new required
+config), opaque tokens still the default, every new behaviour
+opt-in or additive. 118 tests green (99 integration, 11 library,
+2 unit, 6 doctests).
+
+### Added
+
+- **Authorization-server metadata (RFC 8414).** `GET
+  /.well-known/oauth-authorization-server` (app root), advertising
+  exactly what is implemented: endpoints, `response_types_supported:
+  ["code"]`, grant types, auth methods, `code_challenge_methods_supported:
+  ["S256"]`, DPoP signing algorithms.
+- **Token exchange (RFC 8693).** `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`
+  on the token endpoint: scope subsetting, `unsupported_token_type`
+  for anything but access tokens, the actor chain in the JWT `act`
+  claim and in introspection, DPoP-bound subjects require a proof
+  for the same key.
+- **JWT client authentication (RFC 7523).** `private_key_jwt`
+  (RS256/ES256 against the client's registered JWKS, set with
+  `set_client_jwks`) and `client_secret_jwt` (HS256) on the token,
+  revocation, introspection, PAR, and device-code endpoints.
+  Assertion `jti`s are single-use. Caveat: `client_secret_jwt`
+  signs with the hex SHA-256 of the secret, not the raw secret —
+  the server stores only the hash (see the README).
+- **DPoP completion.** ES256 (P-256) proofs, the `dpop_jkt`
+  authorize parameter binding codes to a key, and `DPoP-Nonce`
+  headers on `invalid_dpop_proof` answers and DPoP-middleware
+  401s (single-use nonces, 300s). The tier-1 deferred items are
+  gone.
+- **JWT-secured authorization requests (RFC 9101).** `request=<JWT>`
+  on authorize (RS256/ES256/HS256); `request_uri` only for PAR
+  values this server issued — never client-hosted URLs.
+- **Rich authorization requests (RFC 9396).** `authorization_details`
+  on authorize, PAR, and token requests; stored on the code/token
+  rows, returned in introspection and the token response. Shape
+  validated, type semantics left to the app.
+- **RP-initiated logout + front/back-channel logout (OIDC).** `GET
+  /oauth/logout` (validates `id_token_hint`, revokes the user's
+  tokens for the client, redirects to a registered post-logout URI
+  or shows the logged-out page), signed back-channel `logout_token`
+  delivery, front-channel iframes on the page. `end_session_endpoint`
+  in discovery.
+- **Dynamic client registration (RFC 7591/7592).** `POST
+  /oauth/register` (public; `registration_requires_token` gates it
+  with a bearer token from config) and `GET/PUT/DELETE
+  /oauth/register/{client_id}` with a hashed registration access
+  token.
+- **Session management + step-up auth (OIDC).** `GET
+  /oauth/check_session` (the `postMessage` iframe; the session-state
+  formula omits the RP salt — see the README), `prompt`
+  (`none`/`login`/`consent`/`select_account`), `max_age`, and
+  `acr_values` with the `with_auth_context_claims` hook.
+- **Pairwise subject identifiers (OIDC).** `subject_type`
+  (`PASSPORT_SUBJECT_TYPE`, default `"public"`); sector from
+  `sector_identifier_uri` or the first redirect URI's host.
+- **Scope descriptions + per-scope consent + remember-consent.**
+  `scope_descriptions` (`PASSPORT_SCOPE_DESCRIPTIONS`), checkboxes
+  on the consent page, remembered consent in `oauth_consents`,
+  `revoke_consent` + `POST /oauth/consent/revoke`.
+- **Resource indicators (RFC 8707).** `resource` on authorize, PAR,
+  and token requests, validated against `allowed_resources`
+  (`PASSPORT_ALLOWED_RESOURCES`); `aud` in JWT access tokens and
+  introspection, enforced at validation for opaque tokens. Empty
+  config means any `resource` is rejected with `invalid_target`.
+- **Persistent audit trail.** `oauth_audit_log`, written for every
+  significant event; `list_audit_events(filter, limit)` and the
+  `passport:audit` command.
+- **Admin API + token usage analytics.** `GET /oauth/admin/clients`,
+  `/tokens`, `/stats`, `/audit` — a JSON API gated by `admin_api`
+  AND `admin_token`; disabled (404) otherwise.
+- **JARM (JWT-secured authorization response mode).** `response_mode`
+  `jwt` / `query.jwt` / `form_post.jwt` / `fragment.jwt` return a
+  signed RS256 JWT carrying the code/state instead of query
+  parameters. See the README's FAPI 2.0 section for the precise
+  compliance picture — full FAPI 2.0 compliance is NOT claimed.
+- **CIBA (OIDC Client Initiated Backchannel Authentication).**
+  `POST /oauth/bc-authorize` + the `urn:openid:params:grant-type:ciba`
+  grant, with the app-provided `with_ciba_authenticator` hook
+  (Approve/Deny/Pending; no hook means pending until expiry) and
+  signed client notifications. The protocol plus the hook — the
+  out-of-band user authentication belongs to the app.
+
+### Documented blocks (attempted, not faked)
+
+- **mTLS certificate-bound tokens (RFC 8705).** Blocked: laravel-rust
+  0.1.4 exposes only the socket address to handlers — no TLS peer
+  certificate, so neither `tls_client_auth` nor certificate-bound
+  tokens can be implemented. A header-based substitute would be
+  forgeable. Documented in `src/mtls.rs`; `tls_client_auth` is never
+  advertised; the `tls_client_auth_subject_dn` column on
+  `oauth_clients` is reserved.
+- **SAML2 bearer grant (RFC 7522).** Blocked: no XML canonicalization
+  (C14N) / XMLDSig crate is available in the registry this workspace
+  builds from, and hand-rolled C14N risks accepting forgeries. An
+  unverified assertion is worse than no grant. Documented in
+  `src/saml.rs`; the grant URN is never advertised.
+
+### Not implemented, by design
+
+- **Implicit grant and password grant.** Deprecated; they stay out
+  permanently (OAuth 2.1 removes both).
+
+### Fixes found by the tier-2 tests
+
+- `admin_stats` passed `u64::MAX` as a SQL LIMIT, which SQLite
+  rejects — `list_audit_events` now treats `u64::MAX` as "no limit"
+  and skips the clause.
+- The authorize view's scope checkboxes used `name="scope"`, which
+  the framework's form parser cannot read as a `Vec<String>` — a
+  browser submitting the consent form got a validation redirect
+  instead of a code. Renamed to `name="scope[]"`.
+
+### Migrations
+
+- `2026_12_03_000015` — `oauth_audit_log`, `oauth_consents`,
+  `oauth_registration_tokens`, `oauth_client_assertion_jtis`,
+  `oauth_dpop_nonces`, `oauth_ciba_requests`; new columns on
+  `oauth_clients` (`jwks_uri`, `jwks`, `token_endpoint_auth_method`,
+  `grant_types`, `response_types`, `sector_identifier_uri`,
+  `frontchannel_logout_uri`, `backchannel_logout_uri`,
+  `post_logout_redirect_uris`, `tls_client_auth_subject_dn`),
+  `oauth_auth_codes` (`dpop_jkt`, `authorization_details`,
+  `resource`, `acr`), `oauth_access_tokens`
+  (`authorization_details`, `resource`, `act`, `acr`, `amr`).
+
+## Unreleased — rich features (2026-12-03)
+
+The secure core from the hardening pass, made genuinely rich
+featured. Every feature below is opt-in or backwards compatible:
+opaque tokens stay the default, OIDC only happens when the `openid`
+scope is requested, and no existing public signature changed (new
+methods were added alongside the old ones). 77 tests green
+(58 integration, 11 library, 2 unit, 6 doctests).
+
+### Added
+
+- **JWT infrastructure.** `jsonwebtoken` 9 + `rsa` 0.9, RS256
+  signing, a `kid` that is the RFC 7638 thumbprint of the key, and a
+  JWKS at `GET /.well-known/jwks.json` (app root). Key management:
+  `jwt_private_key_pem` / `jwt_public_key_pem`
+  (`PASSPORT_JWT_PRIVATE_KEY_PEM` / `PASSPORT_JWT_PUBLIC_KEY_PEM`);
+  with no key configured an ephemeral RSA-2048 pair is generated
+  lazily on first use and a warning is logged — it rotates on every
+  restart, so production must set a key.
+- **OpenID Connect.** The `openid` scope (always valid, a protocol
+  scope rather than a resource permission) gets an RS256 `id_token`
+  on code exchange and on refresh: `iss` (`issuer`, default
+  `http://localhost:8000` — set it to the app base URL),
+  `sub`/`aud`/`exp`/`iat`, `auth_time`, and `nonce` (stored on the
+  auth-code and access-token rows). UserInfo at `GET/POST
+  /oauth/userinfo` (at least `sub`; an app hook
+  `Passport::with_userinfo_claims` adds profile claims — the
+  framework's user exposes only an id, so the hook is the only way
+  to return `name` or `email`) and a discovery document at
+  `GET /.well-known/openid-configuration`.
+- **JWT access tokens, opt-in.** `access_token_format`
+  (`PASSPORT_ACCESS_TOKEN_FORMAT`, default `opaque`); with `"jwt"`,
+  access tokens are RS256 JWTs (`iss`, `sub` or `null`,
+  `client_id`, `scope`, `exp`, `iat`, `jti`). The row is still
+  written (the `jti` is the id), so revocation works exactly as
+  before, and validation accepts both shapes regardless of the
+  setting — switching formats does not invalidate issued tokens.
+  Refresh tokens stay opaque.
+- **Client management and per-client config.**
+  `list_clients(user_id)`, `update_client(id, name, redirect_uris)`,
+  `rotate_client_secret(id)` (the plaintext is shown once, like at
+  creation), and `create_client_with_options` /
+  `create_public_client_with_options` taking a `ClientOptions`
+  (optional `access_token_minutes`, `refresh_token_minutes`,
+  `allowed_scopes`). Per-client lifetimes override the server-wide
+  config; `allowed_scopes` narrows the global scope list.
+- **Device authorization grant (RFC 8628).** `POST
+  /oauth/device/code` (client authenticated) returns the device/user
+  code pair with `verification_uri` and `verification_uri_complete`,
+  `expires_in` and `interval`; `GET/POST /oauth/device` is the
+  approval page; the token endpoint polls with
+  `grant_type=urn:ietf:params:oauth:grant-type:device_code`
+  (`authorization_pending` / `slow_down` / `expired_token` /
+  `access_denied`). Only hashes of the codes are stored.
+- **Pushed authorization requests (RFC 9126).** `POST /oauth/par`
+  (client authenticated) validates and stores the authorize
+  parameters and returns a single-use `request_uri`
+  (`urn:ietf:params:oauth:request_uri:…`, 60s by default) that
+  `GET /oauth/authorize` resolves into a normal authorize flow
+  (PKCE and OIDC nonce included). Advertised in discovery as
+  `pushed_authorization_request_endpoint`.
+- **DPoP (RFC 9449).** The token endpoint accepts an optional `DPoP`
+  proof; a valid proof binds the issued token to the proof's
+  RFC 7638 thumbprint (`cnf.jkt` on the row, `token_type: DPoP`,
+  `cnf` in introspection and in JWT access tokens). A bound token
+  refreshes only with a proof for the same key. Resource access uses
+  `require_passport_dpop` — a standalone middleware, attached
+  instead of the bearer one, which requires the proof's `ath` to
+  match the token and its key to match `cnf.jkt`. A bound token
+  presented as `Bearer` is rejected.
+
+### Behaviour changes
+
+- The `AccessToken` result type gained a `dpop_jkt` field
+  (`Option<String>`), and `TokenPair.token_type` is `"DPoP"` for a
+  bound token (otherwise `"Bearer"` as before). Both are additive.
+- `introspect` reports `token_type: DPoP` and `cnf: {jkt}` for a
+  bound token. `purge_expired` also deletes expired device codes,
+  PAR requests, and used DPoP proof ids.
+
+### Known limits
+
+- ~~DPoP proofs must be RS256 (EC keys are rejected); the `dpop_jkt`
+  authorize parameter (RFC 9449 §10) is not implemented, so the
+  authorization code is not bound to the client key; the server
+  does not issue `DPoP-Nonce` values (§8).~~ Fixed in tier 2: ES256
+  proofs, `dpop_jkt` binding, and `DPoP-Nonce` all ship. `ath` is
+  the hash of the access token, checked on resource access only —
+  verified against RFC 9449 §4.2/§4.3, not the hash of the
+  authorization code at the token endpoint. All documented in the
+  README and in `src/dpop.rs`.
+- A resource server that verifies a JWT access token's signature
+  offline without checking revocation will accept a revoked token
+  until it expires. Revocation lives in the database, not in the
+  token.
+- ID tokens minted on refresh take their `nonce`/`auth_time` from
+  the access token being rotated; tokens issued before the OIDC
+  migration have neither, so their refreshed ID tokens omit them.
+
+### Migrations
+
+- `2026_12_03_000009` — `nonce` and `auth_time` on
+  `oauth_auth_codes` and `oauth_access_tokens` (OIDC).
+- `2026_12_03_000010` — `access_token_minutes`,
+  `refresh_token_minutes`, `allowed_scopes` on `oauth_clients`
+  (per-client config).
+- `2026_12_03_000011` — `oauth_device_codes` (device grant).
+- `2026_12_03_000012` — `oauth_par_requests` (PAR).
+- `2026_12_03_000013` — `dpop_jkt` on `oauth_access_tokens`.
+- `2026_12_03_000014` — `oauth_dpop_jtis` (used DPoP proof ids).
+
+## Unreleased — hardening (Step B, 2026-12-03)
+
+A full read of the crate (2,484 lines) plus a hostile red-team pass
+found 39 issues; all are fixed here. The audit report is
+`PASSPORT-AUDIT.md`. Behaviour changes are breaking for anyone who
+relied on the old, insecure behaviour — this is a pre-release crate,
+so no version bump accompanies them.
+
+### Security fixes
+
+- **Refresh-token reuse revokes the family (Critical).** Every
+  refresh token now belongs to a family (`family_id`,
+  `replaced_by`, `revoked_at` on `oauth_refresh_tokens`). Reusing an
+  already-rotated refresh token revokes the whole family after a
+  configurable grace window (default 10s, for a client that retried
+  and missed the new pair). The grace window rotates from the
+  successor token rather than returning the already-issued pair
+  (only its hash is stored). Explicit revocation does not cascade
+  to the family. `refresh_reuse_revokes_family` (default `true`)
+  is the kill-switch.
+- **Atomic rotation and exchange (High).** Code exchange and refresh
+  rotation are now a conditional-update claim plus pair issuance in
+  one transaction, so two concurrent exchanges of one code cannot
+  both succeed and a failure cannot leave a code claimed with no
+  pair issued. A failed exchange no longer burns the code —
+  validation runs before the claim.
+- **PKCE mandatory for public clients (High).** A public client must
+  send an `S256` challenge at authorize; a missing challenge,
+  `plain`, or an unknown method is refused. `plain` is rejected
+  everywhere. `pkce_mode` (`public` / `all` / `off`) controls the
+  requirement; there is no per-client opt-out.
+- **Session re-validated on authorize (High).** The authorize routes
+  run behind the framework's `Authenticate` middleware, so a
+  session invalidated after login cannot authorize. Guests are sent
+  to the login page (or get a 401 with no login page configured).
+- **Revocation authenticates the client (High).** `POST
+  /oauth/revoke` requires client credentials and a client may revoke
+  only its own tokens (200 either way, no existence leak). Revoking
+  a refresh token also revokes its access token.
+- **Cross-client refresh cannot burn the victim's token.** The
+  client check runs before the claim.
+- **No token in `Debug` output.** `TokenPair` has a hand-written
+  redacting `Debug` impl.
+- **Audit logging.** Issuance, rotation, revocation, and reuse are
+  logged through the `log` crate; token values are never logged.
+- **Storage errors are not echoed.** A database failure answers
+  `server_error` with a fixed description; the detail is logged
+  server-side only.
+
+### Hardening and correctness
+
+- **Authorize request bound to the session.** The GET stashes the
+  request in the session; the POST reads it back and ignores the
+  hidden form fields, so tampering cannot change the client,
+  redirect URI, scopes, or PKCE challenge.
+- **Input validation.** Redirect URIs must be `https` (or `http` on
+  localhost), with no fragment and no duplicates; names, scopes,
+  and credentials are length-capped before hashing; token lifetimes
+  cannot overflow.
+- **Rate limiting.** The token, revoke, and introspect routes are
+  throttled (`token_rate_limit_per_minute`, default 60/min).
+- **No-store on token responses.** Token and introspection responses
+  carry `Cache-Control: no-store` and `Pragma: no-cache`.
+- **Secrets hidden by default.** `passport:client` and
+  `passport:token` print `hidden` unless passed `--show-secret` /
+  `--show-token`.
+- **Personal-access tokens are client-scoped.** A personal-access
+  client cannot mint tokens for another user.
+- **Revoking a client revokes its tokens.** `revoke_client` now
+  cascades to the client's tokens and codes.
+- **Purge keeps the reuse tripwire.** A revoked refresh token is
+  deleted only once expired, and an access token is deleted only
+  once no live refresh token references it (the refresh token reads
+  its client, scopes, and user from that row on rotation).
+- **Indexes and foreign keys** on the token tables (client, user,
+  expiry, and the refresh-token link), so the lookups and purge no
+  longer full-scan.
+- **Random tokens via `getrandom` directly** (the framework's
+  `str::random` panics on RNG failure); failures are now a
+  `Storage` error instead of a panic.
+- **Malformed credentials are a parse error.** A malformed Basic
+  header or a non-numeric form `client_id` answers `invalid_request`
+  with a parse message, not "client_id is required".
+- **Doctests run.** The six ignored doctests are now `no_run`
+  examples that compile.
+- **Tests.** 26 integration tests (including a red-team suite:
+  family revocation, grace-window rotation, concurrent double
+  exchange, tampered authorize form, cross-client refresh and
+  revoke, PKCE rejection, purge tripwire survival) and 10 unit
+  tests; clippy clean.
+
+### Migrations
+
+- `2026_12_03_000005` — `family_id`, `replaced_by`, `revoked_at`
+  on `oauth_refresh_tokens` (backfilled, then `family_id` NOT NULL).
+- `2026_12_03_000006` — `family_id` on `oauth_access_tokens`
+  (backfilled from the token id, then NOT NULL).
+- `2026_12_03_000007` — `pkce_required` on `oauth_clients`.
+- `2026_12_03_000008` — indexes and cascading foreign keys on the
+  token tables.
+
 ## 0.1.0 — 2026-12-02
 
 - OAuth2 authorization server: clients (confidential and public),

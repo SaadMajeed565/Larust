@@ -5,10 +5,13 @@
 //! tokens, scopes, revocation, and introspection.
 //!
 //! ```ignore
+//! use laravel::Application;
+//! use rupirate_passport::PassportServiceProvider;
+//!
 //! // src/app.rs
 //! Application::configure().with_providers(|providers| {
-//!     providers.add(rupirate_passport::PassportServiceProvider);
-//! })
+//!     providers.add(PassportServiceProvider);
+//! });
 //! ```
 //!
 //! Then run `migrate` once — the package ships migrations for the
@@ -34,26 +37,87 @@
 //!
 //! ```ignore
 //! use laravel::http::Request;
-//! use rupirate_passport::{AccessToken, authenticate_with_passport};
+//! use rupirate_passport::AccessToken;
 //!
-//! route.get("/api/me", me).middleware(authenticate_with_passport);
-//!
+//! // Attach `authenticate_with_passport` to the route; the handler
+//! // reads the validated token from the request extensions.
 //! pub async fn me(request: Request) -> String {
 //!     let token = request.extension::<AccessToken>().unwrap();
-//!     format!("user {}", token.user_id.unwrap_or(0))
+//!     // A client-credentials token has no user: never read it as
+//!     // user 0. `Some(id)` is a user token, `None` is a client token.
+//!     match token.user_id {
+//!         Some(id) => format!("user {id}"),
+//!         None => format!("client {}", token.client_id),
+//!     }
 //! }
 //! ```
+//!
+//! A resource server that only validates tokens — no database, no
+//! server — depends on the crate with `default-features = false,
+//! features = ["verify-only"]` and uses `verify::JwtVerifier`
+//! (see `src/verify.rs`). The examples above are `ignore`, not
+//! `no_run`, so they still compile-check under the `server` feature
+//! without breaking a `verify-only` build, where the framework is
+//! not a dependency at all.
 
+#[cfg(feature = "server")]
+pub mod client_auth;
+#[cfg(feature = "server")]
 pub mod commands;
+#[cfg(feature = "server")]
 pub mod config;
+#[cfg(feature = "server")]
+pub mod dpop;
+#[cfg(feature = "server")]
 pub mod http;
+#[cfg(feature = "server")]
+pub mod jwt;
+#[cfg(feature = "server")]
 pub mod middleware;
+#[cfg(feature = "server")]
 pub mod models;
+#[cfg(feature = "server")]
+pub mod mtls;
+#[cfg(feature = "server")]
 pub mod passport;
+#[cfg(feature = "server")]
 pub mod provider;
+#[cfg(feature = "server")]
+pub mod saml;
 
+/// Verify-only client for resource servers (the `verify-only`
+/// Cargo feature): no database, no migrations, no server code.
+#[cfg(feature = "verify-only")]
+pub mod verify;
+
+// Unit tests for crate internals live in their own file, not mixed
+// into the core files. Tests that only need the public API live in
+// `tests/` instead.
+#[cfg(all(test, feature = "server"))]
+mod tests;
+
+#[cfg(feature = "server")]
 pub use config::PassportConfig;
-pub use middleware::{authenticate_with_passport, require_passport_scope};
-pub use models::{AccessToken, Client, TokenPair};
-pub use passport::{Introspection, Passport, PassportError};
+#[cfg(feature = "server")]
+pub use dpop::{DpopProof, DPOP_IAT_FUTURE_SECONDS, DPOP_IAT_PAST_SECONDS, DPOP_JTI_TTL_SECONDS};
+#[cfg(feature = "server")]
+pub use http::{
+    admin_audit, admin_clients, admin_stats, admin_tokens, authorize_get, authorize_post,
+    authorized_app_revoke, authorized_apps, bc_authorize, check_session, consent_revoke,
+    device_code, device_get, device_post, discovery, introspect, jwks, logout, oauth_metadata, par,
+    register, register_delete, register_get, register_update, revoke, token, user_token_revoke,
+    user_tokens, userinfo,
+};
+#[cfg(feature = "server")]
+pub use middleware::{authenticate_with_passport, require_passport_dpop, require_passport_scope};
+#[cfg(feature = "server")]
+pub use models::{AccessToken, Client, Cnf, DeviceCodeResponse, TokenPair};
+#[cfg(feature = "server")]
+pub use passport::{
+    AuditEvent, AuditFilter, AuthCodeOptions, AuthContextClaimsFn, AuthorizedClientSummary,
+    CibaAuthRequest, CibaAuthenticatorFn, CibaDecision, ClientOptions, ClientRegistration,
+    DeviceApproval, DynamicRegistration, Introspection, ParParams, ParResponse, Passport,
+    PassportError, UserInfoClaimsFn, UserTokenSummary, UserValidatorFn,
+};
+#[cfg(feature = "server")]
 pub use provider::PassportServiceProvider;

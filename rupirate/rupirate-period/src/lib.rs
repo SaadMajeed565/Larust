@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn starting_at_rejects_duration_overflow() {
-        let err = Period::starting_at(dt(2026, 1, 1), Duration::max_value()).unwrap_err();
+        let err = Period::starting_at(dt(2026, 1, 1), Duration::MAX).unwrap_err();
         assert!(matches!(err, PeriodError::EndBeforeStart { .. }));
     }
 

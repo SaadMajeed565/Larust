@@ -38,7 +38,7 @@ fn escape_toml_basic_string(value: &str) -> String {
             '\r' => escaped.push_str("\\r"),
             '\t' => escaped.push_str("\\t"),
             c if c.is_control() => {}
-            c => escaped.push(ch),
+            _c => escaped.push(ch),
         }
     }
     escaped

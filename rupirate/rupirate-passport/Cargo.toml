@@ -11,17 +11,36 @@ keywords = ["laravel", "laravel-rust", "oauth2", "passport", "auth"]
 name = "rupirate_passport"
 path = "src/lib.rs"
 
+[features]
+# The full OAuth2 server (the default): clients, codes, tokens,
+# and all the routes. Needs the laravel-rust framework.
+default = ["server"]
+server = ["dep:laravel-rust", "dep:aes-gcm", "dep:getrandom", "dep:hex", "dep:log", "dep:rsa", "dep:sha2", "dep:subtle"]
+# A resource server that only validates tokens: no database, no
+# migrations, no server code, no framework. `cargo add
+# rupirate-passport --no-default-features --features verify-only`.
+verify-only = ["dep:reqwest"]
+
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite", "minijinja"] }
+laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite", "minijinja"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"], optional = true }
+aes-gcm = { version = "0.11", optional = true }
 base64 = "0.22"
-hex = "0.4"
+getrandom = { version = "0.4", optional = true }
+jsonwebtoken = "9"
+rsa = { version = "0.9", features = ["pem"], optional = true }
+hex = { version = "0.4", optional = true }
+log = { version = "0.4", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = { version = "0.10", optional = true }
+subtle = { version = "2", optional = true }
 thiserror = "2"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite", "minijinja"] }
+laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite", "database-postgres", "minijinja"] }
+rsa = { version = "0.9", features = ["pem"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

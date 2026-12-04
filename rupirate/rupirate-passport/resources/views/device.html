@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Enter your device code</title>
+</head>
+<body>
+  <main>
+    <h1>Enter your device code</h1>
+    <p>Your device is showing a code. Enter it here to sign in on that device.</p>
+    {% if error %}
+    <p><strong>{{ error }}</strong></p>
+    {% endif %}
+    <form method="post" action="{{ action_url }}">
+      {{ csrf_field() }}
+      <label for="user_code">Device code</label>
+      <input type="text" id="user_code" name="user_code" value="{{ user_code }}" autocomplete="off" placeholder="XXXX-XXXX">
+      <button type="submit" name="decision" value="allow">Allow</button>
+      <button type="submit" name="decision" value="deny">Deny</button>
+    </form>
+  </main>
+</body>
+</html>

@@ -1,0 +1,289 @@
+//! Unit tests for the crate's internals. This file is the only place
+//! test code lives inside `src/` — the core files (`models.rs`,
+//! `passport.rs`, …) carry no `#[cfg(test)]` blocks. Tests that only
+//! need the public API live in `tests/` instead.
+//!
+//! These tests exercise crate-internal helpers (`hash_token`,
+//! `split_scopes`, `constant_time_eq`, `expiry_unix`,
+//! `valid_redirect_uri`, `ClientRow`) whose behaviour is not directly
+//! observable through the public API: the exact split rules, hash
+//! stability, full-length constant-time comparison, lifetime
+//! saturation, redirect-URI edge cases, and Debug redaction of the
+//! stored secret hash. The same properties are also covered
+//! end-to-end by the integration tests in `tests/package.rs` where
+//! they surface through the API.
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use sha2::{Digest, Sha256};
+
+use crate::jwt::{generate_keypair, jwk_thumbprint, sign_jwt, verify_jwt};
+use crate::models::{Client, ClientRow};
+use crate::passport::{
+    constant_time_eq, expiry_unix, hash_token, split_scopes, valid_redirect_uri,
+};
+
+#[test]
+fn client_row_debug_redacts_the_secret() {
+    // L5 (QA): ClientRow holds the client secret; its Debug output
+    // must never leak it (same hand-written redaction as the other
+    // five secret-bearing types fixed in QA Phase 4).
+    let row = ClientRow {
+        id: 1,
+        user_id: Some(2),
+        name: "test-client".to_string(),
+        secret: Some("SECRET_CLIENT_VALUE_123".to_string()),
+        redirect_uris: "[\"https://example.com/callback\"]".to_string(),
+        personal_access_client: false,
+        revoked: false,
+        pkce_required: None,
+        access_token_minutes: None,
+        refresh_token_minutes: None,
+        allowed_scopes: None,
+        jwks_uri: None,
+        jwks: None,
+        token_endpoint_auth_method: None,
+        grant_types: None,
+        response_types: None,
+        sector_identifier_uri: None,
+        frontchannel_logout_uri: None,
+        backchannel_logout_uri: None,
+        post_logout_redirect_uris: None,
+        tls_client_auth_subject_dn: None,
+        secret_encrypted: None,
+        skip_consent: None,
+    };
+    let debug = format!("{row:?}");
+    assert!(
+        !debug.contains("SECRET_CLIENT_VALUE_123"),
+        "Debug output leaked the client secret: {debug}"
+    );
+    assert!(debug.contains("test-client"));
+}
+
+#[test]
+fn scopes_split_on_spaces_and_commas() {
+    assert_eq!(split_scopes("read write"), vec!["read", "write"]);
+    assert_eq!(split_scopes("read,write, read"), vec!["read", "write"]);
+    assert_eq!(split_scopes(""), Vec::<String>::new());
+}
+
+#[test]
+fn token_hashes_are_stable() {
+    assert_eq!(hash_token("abc"), hash_token("abc"));
+    assert_ne!(hash_token("abc"), hash_token("abd"));
+    assert_eq!(hash_token("abc").len(), 64);
+}
+
+#[test]
+fn pkce_s256_matches_rfc7636() {
+    // The RFC 7636 Appendix B example.
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    assert_eq!(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+}
+
+#[test]
+fn secret_comparison_is_constant_time_and_full_length() {
+    // SECURITY (Phase 3): client secrets and PKCE verifiers must be
+    // compared without leaking where they first differ (timing
+    // oracle), and over their full length.
+    assert!(constant_time_eq(b"abc", b"abc"));
+    assert!(constant_time_eq(b"", b""));
+    assert!(!constant_time_eq(b"abc", b"abd"));
+    assert!(!constant_time_eq(b"abc", b"xbc"));
+    assert!(!constant_time_eq(b"abc", b"ab"));
+    assert!(!constant_time_eq(b"abc", b"abcd"));
+    assert!(!constant_time_eq(b"", b"a"));
+}
+
+#[test]
+fn expiry_saturates_instead_of_overflowing() {
+    // A-L2: an absurd lifetime must clamp, not wrap.
+    let (seconds, at) = expiry_unix(1_000_000, u64::MAX);
+    assert_eq!(seconds, i64::MAX as u64);
+    assert_eq!(at, i64::MAX);
+    let (seconds, at) = expiry_unix(1_000_000, 60);
+    assert_eq!(seconds, 3600);
+    assert_eq!(at, 1_003_600);
+}
+
+#[test]
+fn redirect_uri_validation() {
+    // A-M1 / A-L6: https only (http on localhost), no fragment.
+    assert!(valid_redirect_uri("https://app.example/callback"));
+    assert!(valid_redirect_uri("https://app.example:8443/cb?x=1"));
+    assert!(valid_redirect_uri("http://localhost:3000/callback"));
+    assert!(valid_redirect_uri("http://127.0.0.1/callback"));
+    assert!(!valid_redirect_uri("http://app.example/callback"));
+    assert!(!valid_redirect_uri("https://app.example/callback#section"));
+    assert!(!valid_redirect_uri(
+        "https://app.example/callback with space"
+    ));
+    assert!(!valid_redirect_uri("app.example/callback"));
+    assert!(!valid_redirect_uri(""));
+    assert!(!valid_redirect_uri("javascript:alert(1)"));
+}
+
+#[test]
+fn pkce_requirement_follows_mode_and_override() {
+    // R-H2: public clients need PKCE by default; confidential ones do
+    // not; a per-client override wins over the mode.
+    let confidential = Client {
+        id: 1,
+        user_id: None,
+        name: "conf".into(),
+        redirect_uris: vec![],
+        personal_access_client: false,
+        revoked: false,
+        has_secret: true,
+        pkce_required: None,
+        access_token_minutes: None,
+        refresh_token_minutes: None,
+        allowed_scopes: None,
+        jwks_uri: None,
+        jwks: None,
+        token_endpoint_auth_method: None,
+        grant_types: None,
+        response_types: None,
+        sector_identifier_uri: None,
+        frontchannel_logout_uri: None,
+        backchannel_logout_uri: None,
+        post_logout_redirect_uris: Vec::new(),
+        skip_consent: false,
+        secret_encrypted: false,
+    };
+    let public = Client {
+        pkce_required: None,
+        has_secret: false,
+        ..confidential.clone()
+    };
+    assert!(!confidential.pkce_required("public"));
+    assert!(public.pkce_required("public"));
+    assert!(confidential.pkce_required("all"));
+    assert!(public.pkce_required("all"));
+    assert!(!confidential.pkce_required("off"));
+    assert!(!public.pkce_required("off"));
+    let forced = Client {
+        pkce_required: Some(true),
+        ..confidential.clone()
+    };
+    assert!(forced.pkce_required("off"));
+    let exempt = Client {
+        pkce_required: Some(false),
+        ..public.clone()
+    };
+    assert!(!exempt.pkce_required("all"));
+}
+
+// RSA-2048 generation costs ~2s on this machine, so the JWT tests
+// share two lazily-generated keypairs instead of generating one per
+// test.
+fn test_keys() -> &'static crate::jwt::JwtKeys {
+    static KEYS: std::sync::OnceLock<crate::jwt::JwtKeys> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| generate_keypair().expect("key generation works"))
+}
+
+fn other_test_keys() -> &'static crate::jwt::JwtKeys {
+    static KEYS: std::sync::OnceLock<crate::jwt::JwtKeys> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| generate_keypair().expect("key generation works"))
+}
+
+#[test]
+fn jwt_sign_and_verify_round_trip() {
+    use serde::{Deserialize, Serialize};
+    #[derive(Debug, Serialize, Deserialize, PartialEq)]
+    struct Claims {
+        iss: String,
+        sub: String,
+        exp: i64,
+    }
+    let keys = test_keys();
+    let claims = Claims {
+        iss: "http://localhost:8000".to_string(),
+        sub: "7".to_string(),
+        exp: 9_999_999_999,
+    };
+    let token = sign_jwt(keys, &claims).expect("signing works");
+    // Three dot-separated parts, RS256 header with our kid.
+    assert_eq!(token.split('.').count(), 3);
+    let header = jsonwebtoken::decode_header(&token).expect("header decodes");
+    assert_eq!(header.alg, jsonwebtoken::Algorithm::RS256);
+    assert_eq!(header.kid.as_deref(), Some(keys.kid.as_str()));
+    let decoded: Claims =
+        verify_jwt(keys, &token, Some("http://localhost:8000")).expect("verification works");
+    assert_eq!(decoded, claims);
+}
+
+#[test]
+fn jwt_rejects_a_tampered_token_and_a_wrong_key() {
+    use serde::{Deserialize, Serialize};
+    #[derive(Debug, Serialize, Deserialize)]
+    struct Claims {
+        iss: String,
+        exp: i64,
+    }
+    let keys = test_keys();
+    let other = other_test_keys();
+    let token = sign_jwt(
+        keys,
+        &Claims {
+            iss: "http://localhost:8000".to_string(),
+            exp: 9_999_999_999,
+        },
+    )
+    .expect("signing works");
+    // Tamper with the payload: flip a character in the middle. The
+    // replacement must differ from the character already there, or the
+    // "tamper" is a no-op and the token still verifies (a 1-in-64 flake).
+    let mut tampered = token.clone();
+    let middle = tampered.len() / 2;
+    let replacement = if tampered.as_bytes()[middle] == b'A' {
+        "B"
+    } else {
+        "A"
+    };
+    tampered.replace_range(middle..middle + 1, replacement);
+    assert!(
+        verify_jwt::<Claims>(keys, &tampered, Some("http://localhost:8000")).is_err(),
+        "a tampered token must not verify"
+    );
+    // A token signed by another key must not verify either.
+    assert!(
+        verify_jwt::<Claims>(other, &token, Some("http://localhost:8000")).is_err(),
+        "a token from another key must not verify"
+    );
+    // A token from the wrong issuer must not verify.
+    assert!(
+        verify_jwt::<Claims>(keys, &token, Some("https://other.example")).is_err(),
+        "a token from the wrong issuer must not verify"
+    );
+}
+
+#[test]
+fn jwt_kid_is_the_jwk_thumbprint() {
+    // RFC 7638: the thumbprint is base64url(SHA-256 of the canonical
+    // JWK JSON). The kid must be exactly that, and stable.
+    let keys = test_keys();
+    assert_eq!(keys.kid, jwk_thumbprint(&keys.n, &keys.e));
+    assert_eq!(keys.kid.len(), 43, "base64url of 32 bytes is 43 chars");
+    assert_ne!(
+        keys.kid,
+        other_test_keys().kid,
+        "each keypair has its own kid"
+    );
+}
+
+#[test]
+fn additional_public_keys_parse_both_formats() {
+    // The additional-keys config accepts concatenated PEM blocks or
+    // a JSON array of PEM strings.
+    let keys = generate_keypair().unwrap();
+    let parsed = crate::jwt::parse_additional_public_keys(&keys.public_pem);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].kid, keys.kid);
+    let json = serde_json::to_string(&vec![keys.public_pem.clone()]).unwrap();
+    let parsed = crate::jwt::parse_additional_public_keys(&json);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(crate::jwt::parse_additional_public_keys("").len(), 0);
+}

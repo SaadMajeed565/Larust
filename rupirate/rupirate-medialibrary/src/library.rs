@@ -152,11 +152,13 @@ impl MediaLibrary {
         let id = id.ok_or_else(|| laravel::Error::msg("media insert returned no id"))?;
 
         let dir = self.media_dir(id);
-        if let Err(_) = (|| -> std::io::Result<()> {
+        if (|| -> std::io::Result<()> {
             ensure_media_subdirectory(&self.root, &dir)?;
             std::fs::write(dir.join(file_name), bytes)?;
             Ok(())
-        })() {
+        })()
+        .is_err()
+        {
             // Roll back the DB row so a failed disk write cannot leave an
             // orphan media record pointing at a missing file.
             let _ = db::query!("DELETE FROM media WHERE id = {id}").delete().await;
