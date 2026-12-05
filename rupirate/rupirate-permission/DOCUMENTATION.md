@@ -43,7 +43,7 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-rupirate-permission = "0.2.1"
+rupirate-permission = "0.2.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -53,7 +53,7 @@ Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 rupirate-permission = { path = "../rupirate-permission" }
 ```
 
-Register the provider in your application:
+Register the provider in your application. The provider lives in `src/provider.rs`:
 
 ```rust
 use laravel::Application;
@@ -82,7 +82,7 @@ The two later migrations are backward compatible. Existing rows get `NULL` in th
 
 ## Getting Started
 
-You resolve the `Permissions` service and use it to create, assign, and check. Here is the whole flow for the blog app:
+You resolve the `Permissions` service and use it to create, assign, and check. The service lives in `src/permissions.rs`. Here is the whole flow for the blog app:
 
 ```rust
 use laravel::resolve;
@@ -247,7 +247,7 @@ let granted = permissions.permissions_of("user", 42, None).await?;
 
 `permissions_of` returns direct permissions plus permissions inherited through roles. `roles_of` returns the model's roles.
 
-`Role` and `Permission` both carry `id`, `name`, `guard_name`, `created_at`, and `updated_at`. `Role` also carries `team_id` (`Option<i64>`, `None` for a global role).
+`Role` and `Permission` both carry `id`, `name`, `guard_name`, `created_at`, and `updated_at`. They live in `src/roles.rs`. `Role` also carries `team_id` (`Option<i64>`, `None` for a global role).
 
 | Method | Returns | What it answers |
 |---|---|---|
@@ -267,7 +267,7 @@ let granted = permissions.permissions_of("user", 42, None).await?;
 
 ## Middleware
 
-You guard routes with `RequireRole`, `RequirePermission`, or `RequireRoleOrPermission`. Attach them after the authentication middleware, so guests never reach them. A guest that does reach them gets a `403`, not a login redirect. The redirect is `Authenticate`'s job.
+You guard routes with `RequireRole`, `RequirePermission`, or `RequireRoleOrPermission`. They live in `src/middleware.rs`. Attach them after the authentication middleware, so guests never reach them. A guest that does reach them gets a `403`, not a login redirect. The redirect is `Authenticate`'s job.
 
 ### RequireRole and RequirePermission
 
@@ -316,7 +316,7 @@ A name that is both a role and a permission passes on either. With `.all()`, eve
 
 ## Wildcards
 
-Set `PERMISSION_ENABLE_WILDCARD=true` to turn on Spatie-style wildcard matching on permission checks. A granted permission name becomes a pattern. Parts are separated by dots, subparts by commas, and `*` means ALL, not ANY.
+Set `PERMISSION_ENABLE_WILDCARD=true` to turn on Spatie-style wildcard matching on permission checks. The matching lives in `src/wildcard.rs`. A granted permission name becomes a pattern. Parts are separated by dots, subparts by commas, and `*` means ALL, not ANY.
 
 ```rust
 permissions.create_permission("posts.*", None).await?;
@@ -344,7 +344,7 @@ Wildcards are off by default, so checks are exact name matches unless you opt in
 
 ## Teams
 
-Set `PERMISSION_ENABLE_TEAMS=true` to scope roles and permissions per team, in the shape of upstream Spatie's teams feature. Teams are off by default, and with teams off every query behaves exactly as before.
+Set `PERMISSION_ENABLE_TEAMS=true` to scope roles and permissions per team, in the shape of upstream Spatie's teams feature. The team context lives in `src/teams.rs`. Teams are off by default, and with teams off every query behaves exactly as before.
 
 ### Setting the team
 
@@ -428,6 +428,8 @@ A middleware denial is logged too, at warn level. A `can()` returning `false` is
 
 ## Commands
 
+The commands live in `src/commands.rs`.
+
 | Command | What it does |
 |---|---|
 | `permission:create-role <name> [--guard <guard>]` | Create a role. |
@@ -436,6 +438,8 @@ A middleware denial is logged too, at warn level. A `can()` returning `false` is
 | `permission:cache-reset` | Clear the cached permissions on every instance sharing the store (it bumps the shared generation). |
 
 ## Configuration
+
+The config struct lives in `src/config.rs`. Every setting is an env var.
 
 | Env var | Default | Description |
 |---|---|---|

@@ -2,6 +2,14 @@
 
 All notable changes to `rupirate-permission` will be documented in this file.
 
+## 0.2.3 - 2026-12-05
+
+Docs only, no code changed. The README and DOCUMENTATION.md install
+snippets are updated to 0.2.3: the 0.2.2 bump did not touch them, so
+they still said 0.2.1. DOCUMENTATION.md now references the source
+file names where needed (for example `src/permissions.rs`,
+`src/middleware.rs`, `src/teams.rs`).
+
 ## 0.2.2 - 2026-12-05
 
 Docs only, no code changed. The README is rewritten short to the
