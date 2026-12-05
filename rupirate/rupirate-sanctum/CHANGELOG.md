@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 - 2026-12-05
+
+Docs only, no code changed. README rewritten short to the two-file spec
+and DOCUMENTATION.md rewritten as a full Laravel-style guide, with file
+references at the start of each section. The install snippets now say
+0.2.2.
+
 ## 0.2.1 - 2026-12-05
 
 Docs only, no code changed. Five accuracy fixes in the README and
