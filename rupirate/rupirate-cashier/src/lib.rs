@@ -1,4 +1,4 @@
-//! Cashier — subscriptions and billing for Laravel Rust.
+//! Cashier: subscriptions and billing for Laravel Rust.
 //!
 //! A fluent wrapper over the Stripe HTTP API, in the shape of Laravel
 //! Cashier: customers, subscriptions (create / swap / cancel / resume),
@@ -28,5 +28,5 @@ pub use models::{
     SubscriptionStatus,
 };
 pub use provider::CashierServiceProvider;
-pub use stripe::StripeClient;
-pub use webhook::{verify_signature, WebhookEvent, WebhookReceived};
+pub use stripe::{CheckoutMode, CheckoutOptions, ProrationBehavior, StripeClient};
+pub use webhook::{verify_and_parse, verify_signature, WebhookEvent, WebhookReceived};

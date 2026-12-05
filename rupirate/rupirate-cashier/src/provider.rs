@@ -1,6 +1,7 @@
 use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
+use laravel::http::middleware::Throttle;
 
 use crate::cashier::Cashier;
 use crate::config::CashierConfig;
@@ -9,14 +10,21 @@ use crate::config::CashierConfig;
 ///
 /// Install it in an application with:
 ///
-/// ```ignore
+/// ```no_run
+/// use laravel::Application;
+///
 /// Application::configure().with_providers(|providers| {
 ///     providers.add(rupirate_cashier::CashierServiceProvider);
-/// })
+/// });
 /// ```
 ///
 /// It registers the [`Cashier`] service (Stripe client + config), the
 /// `POST /stripe/webhook` endpoint, and the `cashier:*` commands.
+///
+/// The webhook route is throttled (120 requests a minute, its own
+/// bucket, per client IP) so a flood costs one cache counter per
+/// request instead of an HMAC and a parse each. Over-limit requests
+/// get a 429, which Stripe retries.
 pub struct CashierServiceProvider;
 
 impl ServiceProvider for CashierServiceProvider {
@@ -32,7 +40,9 @@ impl ServiceProvider for CashierServiceProvider {
         });
 
         app.routing().routes(|route| {
-            route.post("/stripe/webhook", crate::http::stripe_webhook);
+            route
+                .post("/stripe/webhook", crate::http::stripe_webhook)
+                .middleware(Throttle::per_minute(120).bucket("stripe-webhooks"));
         });
 
         // Discovers the `#[command]` functions in this crate.

@@ -5,6 +5,8 @@
 //! Money is in the currency's minor unit (cents for USD); `Invoice::total`
 //! of `2000` is $20.00. Times are Unix seconds.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// A Stripe ID that may arrive as a bare string or an expanded object.
@@ -40,6 +42,10 @@ pub struct Customer {
     /// When the customer was created, as Unix seconds.
     #[serde(default)]
     pub created: i64,
+    /// The customer's metadata: the app's own key/value pairs, such as
+    /// the local user id a webhook listener correlates on.
+    #[serde(default)]
+    pub metadata: HashMap<String, String>,
 }
 
 /// The status of a subscription, as Stripe reports it.
@@ -62,6 +68,12 @@ pub enum SubscriptionStatus {
     Unpaid,
     /// Paused by the merchant.
     Paused,
+    /// A status Stripe added after this crate was written. It parses
+    /// instead of failing the whole webhook, and none of the status
+    /// helpers treat it as current, so access stays off until the
+    /// crate learns the new status.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A Stripe subscription.
@@ -95,6 +107,10 @@ pub struct Subscription {
     /// When the subscription ended, as Unix seconds, if it ended.
     #[serde(default)]
     pub ended_at: Option<i64>,
+    /// The subscription's metadata: the app's own key/value pairs, such
+    /// as the local user id a webhook listener correlates on.
+    #[serde(default)]
+    pub metadata: HashMap<String, String>,
     /// The subscription's items.
     #[serde(default)]
     pub items: SubscriptionItems,
@@ -170,9 +186,12 @@ impl Subscription {
     }
 
     /// Whether the subscription is cancelled but still paid up until the
-    /// current period ends — the customer keeps access until then.
+    /// current period ends: the customer keeps access until then.
+    /// The status must be current (active or trialing): a subscription
+    /// whose status is already cancelled is not on a grace period, even
+    /// when `ended_at` is missing.
     pub fn on_grace_period(&self) -> bool {
-        self.cancel_at_period_end && self.ended_at.is_none()
+        self.active() && self.cancel_at_period_end && self.ended_at.is_none()
     }
 
     /// Whether the subscription has ended.
@@ -266,6 +285,9 @@ pub struct Invoice {
     /// The URL of the invoice PDF, when Stripe provides one.
     #[serde(default)]
     pub invoice_pdf: Option<String>,
+    /// The invoice's metadata: the app's own key/value pairs.
+    #[serde(default)]
+    pub metadata: HashMap<String, String>,
 }
 
 /// An optional Stripe ID that may arrive as a bare string, an expanded
@@ -300,8 +322,11 @@ impl Invoice {
         self.status.as_deref() == Some("open")
     }
 
-    /// The total in major units (dollars for USD). Correct for currencies
-    /// with two minor digits; zero-decimal currencies need the raw `total`.
+    /// The total in major units (dollars for USD). Display only: never
+    /// feed the result into arithmetic, because `f64` cannot represent
+    /// most decimal amounts exactly. Use the raw `total` (minor units)
+    /// for any math. Correct for currencies with two minor digits;
+    /// zero-decimal currencies need the raw `total`.
     pub fn total_major(&self) -> f64 {
         self.total as f64 / 100.0
     }
@@ -325,6 +350,9 @@ pub struct CheckoutSession {
     /// `payment` or `subscription`.
     #[serde(default)]
     pub mode: String,
+    /// The session's metadata: the app's own key/value pairs.
+    #[serde(default)]
+    pub metadata: HashMap<String, String>,
 }
 
 /// A Stripe billing-portal session: a hosted page where the customer
@@ -407,5 +435,69 @@ mod tests {
         assert!(invoice.paid());
         assert!(!invoice.open());
         assert_eq!(invoice.total_major(), 20.0);
+    }
+
+    #[test]
+    fn an_unknown_status_parses_instead_of_failing() {
+        let subscription: Subscription = serde_json::from_value(json!({
+            "id": "sub_1", "customer": "cus_1", "status": "paused_forever",
+            "current_period_start": 1, "current_period_end": 2,
+            "items": { "data": [] },
+        }))
+        .unwrap();
+        assert_eq!(subscription.status, SubscriptionStatus::Unknown);
+        // Unknown is not current: access stays off.
+        assert!(!subscription.active());
+        assert!(!subscription.on_trial());
+        assert!(!subscription.cancelled());
+        assert!(!subscription.on_grace_period());
+    }
+
+    #[test]
+    fn grace_period_needs_a_current_status() {
+        // Active and cancelled at period end: on grace period.
+        let mut grace = subscription(SubscriptionStatus::Active);
+        grace.cancel_at_period_end = true;
+        assert!(grace.on_grace_period());
+
+        // Already cancelled, even with no `ended_at`: not on grace period.
+        let mut cancelled = subscription(SubscriptionStatus::Canceled);
+        cancelled.cancel_at_period_end = true;
+        cancelled.ended_at = None;
+        assert!(cancelled.cancelled());
+        assert!(!cancelled.on_grace_period());
+    }
+
+    #[test]
+    fn ended_with_a_canceled_subscription_past_its_period_end() {
+        let mut ended = subscription(SubscriptionStatus::Canceled);
+        ended.current_period_end = 1;
+        assert!(ended.ended());
+
+        let mut not_yet = subscription(SubscriptionStatus::Canceled);
+        not_yet.current_period_end = i64::MAX;
+        assert!(!not_yet.ended());
+    }
+
+    #[test]
+    fn metadata_parses_on_the_models() {
+        let subscription: Subscription = serde_json::from_value(json!({
+            "id": "sub_1", "customer": "cus_1", "status": "active",
+            "current_period_start": 1, "current_period_end": 2,
+            "metadata": { "user_id": "42" },
+            "items": { "data": [] },
+        }))
+        .unwrap();
+        assert_eq!(
+            subscription.metadata.get("user_id").map(String::as_str),
+            Some("42")
+        );
+
+        // Missing metadata parses to an empty map.
+        let customer: Customer = serde_json::from_value(json!({
+            "id": "cus_1", "created": 1
+        }))
+        .unwrap();
+        assert!(customer.metadata.is_empty());
     }
 }

@@ -9,20 +9,16 @@
 //! A verified webhook is parsed into a [`WebhookEvent`] and dispatched as a
 //! [`WebhookReceived`] framework event, so an app listens with:
 //!
-//! ```ignore
-//! use laravel::event::Listener;
+//! ```no_run
+//! use laravel::event::{listener, Event};
 //! use rupirate_cashier::{WebhookEvent, WebhookReceived};
 //!
-//! #[listener(WebhookReceived)]
-//! pub struct HandleSubscription;
-//!
-//! impl HandleSubscription {
-//!     pub async fn handle(&self, event: &WebhookReceived) -> laravel::Result<()> {
-//!         if let WebhookEvent::SubscriptionDeleted(subscription) = &event.event {
-//!             // Revoke access for subscription.customer ...
-//!         }
-//!         Ok(())
+//! #[listener]
+//! pub async fn handle_subscription(event: Event<WebhookReceived>) -> laravel::Result<()> {
+//!     if let WebhookEvent::SubscriptionDeleted(subscription) = &event.event {
+//!         // Revoke access for subscription.customer ...
 //!     }
+//!     Ok(())
 //! }
 //! ```
 
@@ -38,6 +34,10 @@ use crate::models::{CheckoutSession, Customer, Invoice, Subscription};
 pub struct WebhookReceived {
     /// The verified, parsed webhook.
     pub event: WebhookEvent,
+    /// The Stripe event id (`evt_...`), when the envelope had one, so
+    /// listeners can log it, correlate on it, or dedup on it
+    /// themselves. Always set for events the built-in route dispatches.
+    pub id: Option<String>,
 }
 
 /// A Stripe webhook, parsed into the object it carries. Anything Cashier
@@ -133,7 +133,9 @@ impl WebhookEvent {
 ///
 /// # Errors
 ///
-/// Fails when the header is missing or malformed, the timestamp is stale,
+/// Fails when the secret is empty (a missing secret can verify nothing,
+/// so the endpoint fails closed instead of accepting forged webhooks),
+/// when the header is missing or malformed, the timestamp is stale,
 /// or no `v1` signature matches.
 pub fn verify_signature(
     payload: &[u8],
@@ -141,12 +143,24 @@ pub fn verify_signature(
     secret: &str,
     tolerance_secs: u64,
 ) -> laravel::Result<()> {
+    if secret.is_empty() {
+        log::error!(
+            "cashier: refusing to verify a webhook: no webhook secret is configured (set STRIPE_WEBHOOK_SECRET)"
+        );
+        return Err(laravel::Error::msg(
+            "no Stripe webhook secret is configured: set STRIPE_WEBHOOK_SECRET",
+        ));
+    }
     let mut timestamp: Option<i64> = None;
+    let mut raw_timestamp: Option<&str> = None;
     let mut signatures: Vec<&str> = Vec::new();
     for part in header.split(',') {
         let mut pair = part.splitn(2, '=');
         match (pair.next(), pair.next()) {
-            (Some("t"), Some(value)) => timestamp = value.parse().ok(),
+            (Some("t"), Some(value)) => {
+                timestamp = value.parse().ok();
+                raw_timestamp = Some(value);
+            }
             (Some("v1"), Some(value)) => signatures.push(value),
             _ => {}
         }
@@ -174,10 +188,16 @@ pub fn verify_signature(
         ));
     }
 
-    let signed = format!("{timestamp}.{}", String::from_utf8_lossy(payload));
+    // Sign the raw timestamp string and the raw payload bytes, exactly
+    // as Stripe sent them: re-formatting the timestamp or lossy-decoding
+    // the payload would sign different bytes than Stripe did.
+    let mut signed = Vec::with_capacity(raw_timestamp.map_or(0, str::len) + 1 + payload.len());
+    signed.extend_from_slice(raw_timestamp.unwrap_or("").as_bytes());
+    signed.push(b'.');
+    signed.extend_from_slice(payload);
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())
         .map_err(|_| laravel::Error::msg("the Stripe webhook secret is not a valid HMAC key"))?;
-    mac.update(signed.as_bytes());
+    mac.update(&signed);
     let expected = mac.finalize().into_bytes();
     for signature in signatures {
         let Ok(bytes) = hex_decode(signature) else {
@@ -187,6 +207,7 @@ pub fn verify_signature(
             return Ok(());
         }
     }
+    log::warn!("cashier: webhook signature did not match (event rejected)");
     Err(laravel::abort_with(
         400,
         "the webhook's signature doesn't match",
@@ -196,7 +217,7 @@ pub fn verify_signature(
 /// Compare two byte strings without leaking, through timing, where they
 /// first differ. Delegates to the `subtle` crate: equal-length inputs
 /// are compared in constant time, and a length mismatch returns `false`
-/// (lengths are not secret here — the expected value is a fixed-length
+/// (lengths are not secret here: the expected value is a fixed-length
 /// HMAC, so the old hand-rolled copy behaved the same way).
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     left.ct_eq(right).unwrap_u8() == 1
@@ -259,6 +280,18 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64
+    }
+
+    #[test]
+    fn an_empty_secret_fails_closed() {
+        let payload = br#"{"type":"invoice.paid","data":{"object":{"id":"in_1"}}}"#;
+        // A signature computed with the empty key must not verify: an
+        // empty secret can verify nothing.
+        let header = sign(payload, now(), "");
+        assert!(verify_signature(payload, &header, "", 300).is_err());
+        // And a real signature does not verify against an empty secret.
+        let real = sign(payload, now(), "whsec_test");
+        assert!(verify_signature(payload, &real, "", 300).is_err());
     }
 
     #[test]

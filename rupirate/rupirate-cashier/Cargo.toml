@@ -1,11 +1,22 @@
 [package]
 name = "rupirate-cashier"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+# Standalone: version, edition, and license are set here, not inherited
+# from the workspace, so this crate publishes on its own with
+# `cargo publish`. Keep them in step with the workspace when it changes.
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Subscriptions and billing for Laravel Rust: a fluent wrapper over the Stripe HTTP API (customers, subscriptions, checkout, billing portal, invoices) plus verified Stripe webhooks that dispatch framework events."
 keywords = ["laravel", "laravel-rust", "stripe", "billing", "subscriptions"]
+# What ships in the published crate. `tests/` is not shipped: consumers
+# do not run this crate's tests.
+include = [
+    "src/**/*",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
 
 [lib]
 name = "rupirate_cashier"
@@ -13,6 +24,8 @@ path = "src/lib.rs"
 
 [dependencies]
 laravel-rust = { version = "0.1", default-features = false }
+log = "0.4"
+rand = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hmac = "0.13"
@@ -22,3 +35,4 @@ subtle = "2"
 [dev-dependencies]
 laravel-rust = { version = "0.1", default-features = false }
 serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

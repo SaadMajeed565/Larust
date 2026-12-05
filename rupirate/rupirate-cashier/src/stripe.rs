@@ -5,10 +5,19 @@
 //! Stripe's API is form-encoded, not JSON: nested parameters use bracket
 //! keys such as `items[0][price]`. Every call sends the secret key as a
 //! Bearer token and asks for Stripe API version `2025-08-27.basil`.
+//!
+//! Every mutating call (POST, DELETE) sends an `Idempotency-Key` header,
+//! so a lost response can be retried safely: Stripe returns the first
+//! call's result instead of running the operation twice. Each call gets a
+//! fresh key by default; for a safe app-level retry, build a client with
+//! [`StripeClient::with_idempotency_key`] once per logical operation and
+//! retry through it, so every attempt carries the same key. A fresh key
+//! per attempt does not deduplicate app-level retries.
 
 use std::fmt;
 
 use laravel::http::client::{self};
+use rand::RngCore;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
@@ -18,6 +27,29 @@ use crate::models::{CheckoutSession, Customer, Invoice, PortalSession, Subscript
 /// changing the response shape under the package.
 pub const API_VERSION: &str = "2025-08-27.basil";
 
+/// How a price change is prorated. Stripe's `proration_behavior`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProrationBehavior {
+    /// Prorate the change, the usual case.
+    #[default]
+    CreateProrations,
+    /// Do not prorate: the change takes effect at the next invoice.
+    None,
+    /// Prorate and invoice the difference immediately.
+    AlwaysInvoice,
+}
+
+impl ProrationBehavior {
+    /// The value Stripe expects in the form.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::CreateProrations => "create_prorations",
+            Self::None => "none",
+            Self::AlwaysInvoice => "always_invoice",
+        }
+    }
+}
+
 /// A client for the Stripe API, authenticated with one secret key.
 ///
 /// `Debug` is implemented by hand so the secret key is never printed:
@@ -25,12 +57,17 @@ pub const API_VERSION: &str = "2025-08-27.basil";
 #[derive(Clone)]
 pub struct StripeClient {
     secret_key: String,
+    /// A fixed idempotency key, when the app built this client for one
+    /// logical operation with [`StripeClient::with_idempotency_key`].
+    /// `None` means every mutating call generates a fresh key.
+    idempotency_key: Option<String>,
 }
 
 impl fmt::Debug for StripeClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StripeClient")
             .field("secret_key", &"[redacted]")
+            .field("idempotency_key", &self.idempotency_key)
             .finish()
     }
 }
@@ -40,7 +77,27 @@ impl StripeClient {
     pub fn new(secret_key: impl Into<String>) -> Self {
         Self {
             secret_key: secret_key.into(),
+            idempotency_key: None,
         }
+    }
+
+    /// A client that sends `key` as the `Idempotency-Key` header on every
+    /// mutating call, instead of generating a fresh key per call. Build
+    /// one per logical operation and retry through it: Stripe then
+    /// returns the first attempt's result instead of running the
+    /// operation twice, so a lost response cannot double-charge.
+    ///
+    /// ```no_run
+    /// # use rupirate_cashier::StripeClient;
+    /// let client = StripeClient::new("sk_test_123")
+    ///     .with_idempotency_key("order_42_subscribe");
+    /// // Retrying this call reuses the key, so Stripe will not create
+    /// // a second subscription.
+    /// # let _ = client;
+    /// ```
+    pub fn with_idempotency_key(mut self, key: impl Into<String>) -> Self {
+        self.idempotency_key = Some(key.into());
+        self
     }
 
     /// Whether the client has a key at all. Calls without one fail at
@@ -53,6 +110,22 @@ impl StripeClient {
         request
             .token(&self.secret_key)
             .header("Stripe-Version", API_VERSION)
+    }
+
+    /// The idempotency key for one mutating call: the fixed key when
+    /// this client was built with one, else a fresh random key.
+    fn idempotency_key(&self) -> String {
+        match &self.idempotency_key {
+            Some(key) => key.clone(),
+            None => new_idempotency_key(),
+        }
+    }
+
+    /// A mutating request (POST or DELETE): the secret key, the pinned
+    /// API version, and an `Idempotency-Key` header.
+    fn mutating(&self, request: client::PendingRequest) -> client::PendingRequest {
+        self.request(request)
+            .header("Idempotency-Key", self.idempotency_key())
     }
 
     fn url(&self, path: &str) -> String {
@@ -83,7 +156,7 @@ impl StripeClient {
     ) -> laravel::Result<T> {
         self.require_key()?;
         let request = client::post(self.url(path)).form(form);
-        let response = self.request(request).send().await?;
+        let response = self.mutating(request).send().await?;
         let response = response.ensure_successful().map_err(stripe_error)?;
         Ok(response.json()?)
     }
@@ -91,7 +164,7 @@ impl StripeClient {
     async fn delete<T: DeserializeOwned>(&self, path: &str) -> laravel::Result<T> {
         self.require_key()?;
         let request = client::delete(self.url(path));
-        let response = self.request(request).send().await?;
+        let response = self.mutating(request).send().await?;
         let response = response.ensure_successful().map_err(stripe_error)?;
         Ok(response.json()?)
     }
@@ -113,7 +186,8 @@ impl StripeClient {
 
     /// Retrieve a customer by id.
     pub async fn get_customer(&self, customer_id: &str) -> laravel::Result<Customer> {
-        self.get(&format!("/customers/{customer_id}")).await
+        self.get(&format!("/customers/{}", percent_encode(customer_id)))
+            .await
     }
 
     /// Update a customer's email and/or name.
@@ -130,7 +204,8 @@ impl StripeClient {
         if let Some(name) = name {
             form.push(("name".to_string(), name.to_string()));
         }
-        self.post(&format!("/customers/{customer_id}"), form).await
+        self.post(&format!("/customers/{}", percent_encode(customer_id)), form)
+            .await
     }
 
     // -- Subscriptions -----------------------------------------------------
@@ -144,6 +219,7 @@ impl StripeClient {
         quantity: i64,
         trial_days: Option<u32>,
     ) -> laravel::Result<Subscription> {
+        validate_quantity(quantity)?;
         let mut form = vec![
             ("customer".to_string(), customer_id.to_string()),
             ("items[0][price]".to_string(), price_id.to_string()),
@@ -157,7 +233,25 @@ impl StripeClient {
 
     /// Retrieve a subscription by id.
     pub async fn get_subscription(&self, subscription_id: &str) -> laravel::Result<Subscription> {
-        self.get(&format!("/subscriptions/{subscription_id}")).await
+        self.get(&format!(
+            "/subscriptions/{}",
+            percent_encode(subscription_id)
+        ))
+        .await
+    }
+
+    /// List a customer's subscriptions, newest first.
+    pub async fn list_subscriptions(
+        &self,
+        customer_id: &str,
+        limit: u64,
+    ) -> laravel::Result<Vec<Subscription>> {
+        let path = format!(
+            "/subscriptions?customer={}&limit={limit}",
+            percent_encode(customer_id)
+        );
+        let page: SubscriptionPage = self.get(&path).await?;
+        Ok(page.data)
     }
 
     /// Cancel a subscription. With `at_period_end`, it stays active until
@@ -169,13 +263,16 @@ impl StripeClient {
     ) -> laravel::Result<Subscription> {
         if at_period_end {
             self.post(
-                &format!("/subscriptions/{subscription_id}"),
+                &format!("/subscriptions/{}", percent_encode(subscription_id)),
                 vec![("cancel_at_period_end".to_string(), "true".to_string())],
             )
             .await
         } else {
-            self.delete(&format!("/subscriptions/{subscription_id}"))
-                .await
+            self.delete(&format!(
+                "/subscriptions/{}",
+                percent_encode(subscription_id)
+            ))
+            .await
         }
     }
 
@@ -186,7 +283,7 @@ impl StripeClient {
         subscription_id: &str,
     ) -> laravel::Result<Subscription> {
         self.post(
-            &format!("/subscriptions/{subscription_id}"),
+            &format!("/subscriptions/{}", percent_encode(subscription_id)),
             vec![("cancel_at_period_end".to_string(), "false".to_string())],
         )
         .await
@@ -205,14 +302,44 @@ impl StripeClient {
                 subscription.id
             )));
         };
+        self.swap_subscription_price_for_item(
+            subscription,
+            &item.id,
+            price_id,
+            ProrationBehavior::CreateProrations,
+        )
+        .await
+    }
+
+    /// Swap one item of a subscription to another price, with the
+    /// caller's proration choice. `item_id` must be one of the
+    /// subscription's items.
+    pub async fn swap_subscription_price_for_item(
+        &self,
+        subscription: &Subscription,
+        item_id: &str,
+        price_id: &str,
+        proration: ProrationBehavior,
+    ) -> laravel::Result<Subscription> {
+        if !subscription
+            .items
+            .data
+            .iter()
+            .any(|item| item.id == item_id)
+        {
+            return Err(laravel::Error::msg(format!(
+                "subscription `{}` has no item `{item_id}`",
+                subscription.id
+            )));
+        }
         self.post(
-            &format!("/subscriptions/{}", subscription.id),
+            &format!("/subscriptions/{}", percent_encode(&subscription.id)),
             vec![
-                ("items[0][id]".to_string(), item.id.clone()),
+                ("items[0][id]".to_string(), item_id.to_string()),
                 ("items[0][price]".to_string(), price_id.to_string()),
                 (
                     "proration_behavior".to_string(),
-                    "create_prorations".to_string(),
+                    proration.as_str().to_string(),
                 ),
             ],
         )
@@ -231,14 +358,45 @@ impl StripeClient {
                 subscription.id
             )));
         };
+        self.set_subscription_quantity_for_item(
+            subscription,
+            &item.id,
+            quantity,
+            ProrationBehavior::CreateProrations,
+        )
+        .await
+    }
+
+    /// Change one item's quantity, with the caller's proration choice.
+    /// `item_id` must be one of the subscription's items. A quantity
+    /// of `0` removes the item, per Stripe's semantics.
+    pub async fn set_subscription_quantity_for_item(
+        &self,
+        subscription: &Subscription,
+        item_id: &str,
+        quantity: i64,
+        proration: ProrationBehavior,
+    ) -> laravel::Result<Subscription> {
+        validate_quantity(quantity)?;
+        if !subscription
+            .items
+            .data
+            .iter()
+            .any(|item| item.id == item_id)
+        {
+            return Err(laravel::Error::msg(format!(
+                "subscription `{}` has no item `{item_id}`",
+                subscription.id
+            )));
+        }
         self.post(
-            &format!("/subscriptions/{}", subscription.id),
+            &format!("/subscriptions/{}", percent_encode(&subscription.id)),
             vec![
-                ("items[0][id]".to_string(), item.id.clone()),
+                ("items[0][id]".to_string(), item_id.to_string()),
                 ("items[0][quantity]".to_string(), quantity.to_string()),
                 (
                     "proration_behavior".to_string(),
-                    "create_prorations".to_string(),
+                    proration.as_str().to_string(),
                 ),
             ],
         )
@@ -256,13 +414,66 @@ impl StripeClient {
         success_url: &str,
         cancel_url: &str,
     ) -> laravel::Result<CheckoutSession> {
+        self.create_checkout_session_with_options(
+            customer_id,
+            price_id,
+            quantity,
+            success_url,
+            cancel_url,
+            CheckoutOptions::default(),
+        )
+        .await
+    }
+
+    /// Create a Checkout session for a one-time payment of `price_id`.
+    pub async fn create_payment_checkout_session(
+        &self,
+        customer_id: Option<&str>,
+        price_id: &str,
+        quantity: i64,
+        success_url: &str,
+        cancel_url: &str,
+    ) -> laravel::Result<CheckoutSession> {
+        self.create_checkout_session_with_options(
+            customer_id,
+            price_id,
+            quantity,
+            success_url,
+            cancel_url,
+            CheckoutOptions {
+                mode: CheckoutMode::Payment,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Create a Checkout session with the caller's mode and promotion-code
+    /// choice. `success_url` and `cancel_url` must be absolute `http(s)`
+    /// URLs; Stripe rejects anything else, so the crate fails first with
+    /// a clear message.
+    pub async fn create_checkout_session_with_options(
+        &self,
+        customer_id: Option<&str>,
+        price_id: &str,
+        quantity: i64,
+        success_url: &str,
+        cancel_url: &str,
+        options: CheckoutOptions,
+    ) -> laravel::Result<CheckoutSession> {
+        validate_quantity(quantity)?;
+        validate_url(success_url, "success_url")?;
+        validate_url(cancel_url, "cancel_url")?;
         let mut form = vec![
-            ("mode".to_string(), "subscription".to_string()),
+            ("mode".to_string(), options.mode.as_str().to_string()),
             ("line_items[0][price]".to_string(), price_id.to_string()),
             ("line_items[0][quantity]".to_string(), quantity.to_string()),
             ("success_url".to_string(), success_url.to_string()),
             ("cancel_url".to_string(), cancel_url.to_string()),
         ];
+        if options.allow_promotion_codes {
+            form.push(("allow_promotion_codes".to_string(), "true".to_string()));
+        }
         if let Some(customer_id) = customer_id {
             form.push(("customer".to_string(), customer_id.to_string()));
         }
@@ -294,15 +505,57 @@ impl StripeClient {
         customer_id: &str,
         limit: u64,
     ) -> laravel::Result<Vec<Invoice>> {
-        let path = format!("/invoices?customer={customer_id}&limit={limit}");
+        let path = format!(
+            "/invoices?customer={}&limit={limit}",
+            percent_encode(customer_id)
+        );
         let page: InvoicePage = self.get(&path).await?;
         Ok(page.data)
     }
 
     /// Retrieve one invoice by id.
     pub async fn get_invoice(&self, invoice_id: &str) -> laravel::Result<Invoice> {
-        self.get(&format!("/invoices/{invoice_id}")).await
+        self.get(&format!("/invoices/{}", percent_encode(invoice_id)))
+            .await
     }
+}
+
+/// What a Checkout session collects: a subscription, or a one-time
+/// payment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CheckoutMode {
+    /// The session creates a subscription.
+    #[default]
+    Subscription,
+    /// The session takes a one-time payment.
+    Payment,
+}
+
+impl CheckoutMode {
+    /// The value Stripe expects in the form.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Subscription => "subscription",
+            Self::Payment => "payment",
+        }
+    }
+}
+
+/// Options for a Checkout session beyond the basics. The default is a
+/// subscription session without promotion codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CheckoutOptions {
+    /// What the session collects.
+    pub mode: CheckoutMode,
+    /// Whether the customer may enter a promotion code at Checkout.
+    pub allow_promotion_codes: bool,
+}
+
+/// A list response from Stripe: the objects under `data`.
+#[derive(serde::Deserialize)]
+struct SubscriptionPage {
+    #[serde(default)]
+    data: Vec<Subscription>,
 }
 
 /// A list response from Stripe: the objects under `data`.
@@ -310,6 +563,52 @@ impl StripeClient {
 struct InvoicePage {
     #[serde(default)]
     data: Vec<Invoice>,
+}
+
+/// A fresh idempotency key: 16 random bytes as 32 hex characters.
+fn new_idempotency_key() -> String {
+    let mut bytes = [0u8; 16];
+    rand::rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Percent-encode a Stripe id for use in a URL path or query string.
+/// Unreserved characters pass through; anything else (including `/`,
+/// `?`, `&`, `#`) is encoded, so an id can never break out of its
+/// path segment or inject a query parameter.
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// A quantity must not be negative. Stripe rejects a negative quantity,
+/// so the crate fails first with its own message; `0` is allowed and
+/// removes the item, per Stripe's semantics.
+fn validate_quantity(quantity: i64) -> laravel::Result<()> {
+    if quantity < 0 {
+        return Err(laravel::Error::msg(format!(
+            "quantity must not be negative, got {quantity}"
+        )));
+    }
+    Ok(())
+}
+
+/// A Checkout URL must be absolute, or Stripe rejects the session.
+fn validate_url(url: &str, field: &str) -> laravel::Result<()> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(laravel::Error::msg(format!(
+            "{field} must be an absolute http(s) URL, got {url:?}"
+        )));
+    }
+    Ok(())
 }
 
 /// Turn a Stripe error response into a readable error. Stripe answers a
@@ -333,4 +632,59 @@ fn stripe_error(error: client::Error) -> laravel::Error {
         }
     }
     laravel::Error::from(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_encode_keeps_ids_and_escapes_breakouts() {
+        assert_eq!(percent_encode("cus_123"), "cus_123");
+        assert_eq!(
+            percent_encode("sub_1/2?x=1&y=2#z"),
+            "sub_1%2F2%3Fx%3D1%26y%3D2%23z"
+        );
+        assert_eq!(percent_encode("a b"), "a%20b");
+    }
+
+    #[test]
+    fn idempotency_keys_are_random_and_hex() {
+        let first = new_idempotency_key();
+        let second = new_idempotency_key();
+        assert_eq!(first.len(), 32);
+        assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn negative_quantity_is_rejected() {
+        assert!(validate_quantity(-1).is_err());
+        assert!(validate_quantity(0).is_ok());
+        assert!(validate_quantity(3).is_ok());
+    }
+
+    #[test]
+    fn checkout_urls_must_be_absolute() {
+        assert!(validate_url("https://example.com/success", "success_url").is_ok());
+        assert!(validate_url("http://localhost:8000/ok", "success_url").is_ok());
+        assert!(validate_url("/relative/path", "success_url").is_err());
+        assert!(validate_url("", "success_url").is_err());
+    }
+
+    #[test]
+    fn proration_and_mode_values() {
+        assert_eq!(
+            ProrationBehavior::CreateProrations.as_str(),
+            "create_prorations"
+        );
+        assert_eq!(ProrationBehavior::None.as_str(), "none");
+        assert_eq!(ProrationBehavior::AlwaysInvoice.as_str(), "always_invoice");
+        assert_eq!(
+            ProrationBehavior::default(),
+            ProrationBehavior::CreateProrations
+        );
+        assert_eq!(CheckoutMode::Subscription.as_str(), "subscription");
+        assert_eq!(CheckoutMode::Payment.as_str(), "payment");
+    }
 }

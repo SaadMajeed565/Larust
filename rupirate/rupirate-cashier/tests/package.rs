@@ -345,3 +345,355 @@ fn stripe_client_debug_redacts_secret_key() {
         "StripeClient Debug leaked the secret key: {debug}"
     );
 }
+
+fn cashier() -> Cashier {
+    Cashier::from_config(&rupirate_cashier::CashierConfig {
+        secret_key: "sk_test_123".to_string(),
+        webhook_secret: "whsec_test".to_string(),
+        currency: "usd".to_string(),
+        webhook_tolerance: 300,
+    })
+}
+
+#[laravel::test(app = create)]
+async fn subscribe_with_trial_sends_trial_days(app: Application) {
+    let _ = app;
+    let http = client::fake()
+        .with(
+            "api.stripe.com/v1/subscriptions",
+            subscription_json("trialing", false),
+        )
+        .prevent_stray_requests();
+
+    let subscription = cashier()
+        .subscribe_with_trial("cus_123", "price_monthly", 3, 14)
+        .await
+        .unwrap();
+    assert!(subscription.on_trial());
+
+    let creates: Vec<Request> = http.sent();
+    assert_eq!(creates.len(), 1);
+    assert_eq!(creates[0].data()["trial_period_days"], json!("14"));
+    assert_eq!(creates[0].data()["items[0][quantity]"], json!("3"));
+}
+
+#[laravel::test(app = create)]
+async fn set_quantity_sends_the_item_and_quantity(app: Application) {
+    let _ = app;
+    let http = client::fake()
+        .with(
+            "api.stripe.com/v1/subscriptions/sub_123",
+            subscription_json("active", false),
+        )
+        .prevent_stray_requests();
+
+    let subscription: rupirate_cashier::Subscription =
+        serde_json::from_value(subscription_json("active", false)).unwrap();
+    cashier().set_quantity(&subscription, 5).await.unwrap();
+
+    let posts: Vec<Request> = http
+        .sent()
+        .into_iter()
+        .filter(|request| request.method().as_str() == "POST")
+        .collect();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].data()["items[0][id]"], json!("si_123"));
+    assert_eq!(posts[0].data()["items[0][quantity]"], json!("5"));
+    assert_eq!(
+        posts[0].data()["proration_behavior"],
+        json!("create_prorations")
+    );
+}
+
+#[laravel::test(app = create)]
+async fn webhook_missing_body_and_signature_are_400(app: Application) {
+    let events = event::fake();
+
+    // No body at all.
+    app.post("/stripe/webhook")
+        .header("content-type", "application/json")
+        .header("Stripe-Signature", "t=1,v1=00")
+        .await
+        .assert_status(400);
+
+    // A body but no signature header.
+    app.post("/stripe/webhook")
+        .body(br#"{"id":"evt_1","type":"invoice.paid","data":{"object":{"id":"in_1"}}}"#.to_vec())
+        .header("content-type", "application/json")
+        .await
+        .assert_status(400);
+
+    events.assert_nothing_dispatched();
+}
+
+#[laravel::test(app = create)]
+async fn webhook_unknown_event_type_dispatches_as_unknown(app: Application) {
+    let events = event::fake();
+    let payload = br#"{"id":"evt_unknown_type","type":"payment_intent.succeeded","data":{"object":{"id":"pi_1"}}}"#;
+    let signature = sign(payload);
+
+    app.post("/stripe/webhook")
+        .body(payload.to_vec())
+        .header("content-type", "application/json")
+        .header("Stripe-Signature", signature)
+        .await
+        .assert_ok();
+
+    events.assert_dispatched_times::<WebhookReceived>(1);
+    let received = events.dispatched::<WebhookReceived>();
+    assert_eq!(received[0].event.kind(), "payment_intent.succeeded");
+    assert!(matches!(received[0].event, WebhookEvent::Unknown { .. }));
+    assert_eq!(received[0].id.as_deref(), Some("evt_unknown_type"));
+}
+
+#[laravel::test(app = create)]
+async fn webhook_unknown_subscription_status_dispatches(app: Application) {
+    // A status Stripe added after this crate was written must parse
+    // (as Unknown) instead of 500ing the webhook for ~3 days.
+    let events = event::fake();
+    let payload = br#"{"id":"evt_unknown_status","type":"customer.subscription.updated","data":{"object":{"id":"sub_123","customer":"cus_123","status":"paused_forever","current_period_start":1,"current_period_end":2,"items":{"data":[]}}}}"#;
+    let signature = sign(payload);
+
+    app.post("/stripe/webhook")
+        .body(payload.to_vec())
+        .header("content-type", "application/json")
+        .header("Stripe-Signature", signature)
+        .await
+        .assert_ok();
+
+    events.assert_dispatched_times::<WebhookReceived>(1);
+    let received = events.dispatched::<WebhookReceived>();
+    assert!(matches!(
+        received[0].event,
+        WebhookEvent::SubscriptionUpdated(ref sub)
+            if sub.status == SubscriptionStatus::Unknown
+    ));
+}
+
+#[laravel::test(app = create)]
+async fn subscribed_and_subscription_for(app: Application) {
+    let _ = app;
+    let _http = client::fake()
+        .with(
+            "api.stripe.com/v1/subscriptions*",
+            json!({ "data": [subscription_json("active", false)] }),
+        )
+        .prevent_stray_requests();
+
+    let user = User {
+        stripe_id: Some("cus_123".to_string()),
+        email: "taylor@example.com".to_string(),
+    };
+    assert!(cashier().subscribed(&user).await.unwrap());
+    let subscription = cashier().subscription_for(&user).await.unwrap();
+    assert_eq!(subscription.map(|sub| sub.id), Some("sub_123".to_string()));
+
+    // No Stripe customer id: not subscribed, no subscription.
+    let guest = User {
+        stripe_id: None,
+        email: "guest@example.com".to_string(),
+    };
+    assert!(!cashier().subscribed(&guest).await.unwrap());
+    assert!(cashier().subscription_for(&guest).await.unwrap().is_none());
+}
+
+#[laravel::test(app = create)]
+async fn subscribed_is_false_when_nothing_is_current(app: Application) {
+    let _ = app;
+    let _http = client::fake()
+        .with(
+            "api.stripe.com/v1/subscriptions*",
+            json!({ "data": [subscription_json("canceled", false)] }),
+        )
+        .prevent_stray_requests();
+
+    let user = User {
+        stripe_id: Some("cus_123".to_string()),
+        email: "taylor@example.com".to_string(),
+    };
+    assert!(!cashier().subscribed(&user).await.unwrap());
+    assert!(cashier().subscription_for(&user).await.unwrap().is_none());
+}
+
+#[laravel::test(app = create)]
+async fn update_customer_and_get_invoice_wrappers(app: Application) {
+    let _ = app;
+    let http = client::fake()
+        .with(
+            "api.stripe.com/v1/customers/cus_123",
+            json!({ "id": "cus_123", "email": "new@example.com", "created": 1_700_000_000 }),
+        )
+        .with(
+            "api.stripe.com/v1/invoices/in_1",
+            json!({ "id": "in_1", "customer": "cus_123", "status": "paid",
+                    "amount_due": 2000, "amount_paid": 2000, "total": 2000,
+                    "currency": "usd", "created": 1_700_000_000 }),
+        )
+        .prevent_stray_requests();
+
+    let updated = cashier()
+        .update_customer("cus_123", Some("new@example.com"), None)
+        .await
+        .unwrap();
+    assert_eq!(updated.email.as_deref(), Some("new@example.com"));
+
+    let invoice = cashier().invoice("in_1").await.unwrap();
+    assert!(invoice.paid());
+    assert_eq!(invoice.total_major(), 20.0);
+
+    let _ = http;
+}
+
+#[laravel::test(app = create)]
+async fn checkout_payment_uses_payment_mode(app: Application) {
+    let _ = app;
+    let http = client::fake()
+        .with(
+            "api.stripe.com/v1/checkout/sessions",
+            json!({ "id": "cs_123", "url": "https://checkout.stripe.com/pay/cs_123",
+                    "customer": "cus_123", "subscription": null, "mode": "payment" }),
+        )
+        .prevent_stray_requests();
+
+    let session = cashier()
+        .checkout_payment(
+            Some("cus_123"),
+            "price_once",
+            1,
+            "https://example.com/success",
+            "https://example.com/cancel",
+        )
+        .await
+        .unwrap();
+    assert_eq!(session.mode, "payment");
+
+    let posts: Vec<Request> = http.sent();
+    assert_eq!(posts[0].data()["mode"], json!("payment"));
+}
+
+#[laravel::test(app = create)]
+async fn checkout_with_options_sends_promotion_codes(app: Application) {
+    let _ = app;
+    let http = client::fake()
+        .with(
+            "api.stripe.com/v1/checkout/sessions",
+            json!({ "id": "cs_123", "url": "https://checkout.stripe.com/pay/cs_123",
+                    "customer": "cus_123", "subscription": null, "mode": "subscription" }),
+        )
+        .prevent_stray_requests();
+
+    cashier()
+        .checkout_with_options(
+            Some("cus_123"),
+            "price_monthly",
+            1,
+            "https://example.com/success",
+            "https://example.com/cancel",
+            rupirate_cashier::CheckoutOptions {
+                mode: rupirate_cashier::CheckoutMode::Subscription,
+                allow_promotion_codes: true,
+            },
+        )
+        .await
+        .unwrap();
+
+    let posts: Vec<Request> = http.sent();
+    assert_eq!(posts[0].data()["allow_promotion_codes"], json!("true"));
+}
+
+#[laravel::test(app = create)]
+async fn mutating_calls_send_an_idempotency_key(app: Application) {
+    let _ = app;
+    let http = client::fake()
+        .with(
+            "api.stripe.com/v1/customers",
+            json!({ "id": "cus_123", "email": "taylor@example.com", "created": 1_700_000_000 }),
+        )
+        .prevent_stray_requests();
+
+    cashier()
+        .create_customer("taylor@example.com", None)
+        .await
+        .unwrap();
+    cashier()
+        .create_customer("taylor@example.com", None)
+        .await
+        .unwrap();
+
+    let posts: Vec<Request> = http.sent();
+    assert_eq!(posts.len(), 2);
+    let first = posts[0].header("Idempotency-Key").expect("a key is sent");
+    let second = posts[1].header("Idempotency-Key").expect("a key is sent");
+    assert_eq!(first.len(), 32, "16 random bytes as hex");
+    assert_ne!(first, second, "each call gets a fresh key by default");
+
+    // A client built with a fixed key reuses it on every call, so an
+    // app-level retry carries the same key.
+    let keyed = Cashier::from_config(&rupirate_cashier::CashierConfig {
+        secret_key: "sk_test_123".to_string(),
+        webhook_secret: "whsec_test".to_string(),
+        currency: "usd".to_string(),
+        webhook_tolerance: 300,
+    })
+    .with_idempotency_key("order_42_subscribe");
+    keyed
+        .create_customer("taylor@example.com", None)
+        .await
+        .unwrap();
+    keyed
+        .create_customer("taylor@example.com", None)
+        .await
+        .unwrap();
+    let posts: Vec<Request> = http.sent();
+    assert_eq!(
+        posts[2].header("Idempotency-Key"),
+        Some("order_42_subscribe")
+    );
+    assert_eq!(
+        posts[3].header("Idempotency-Key"),
+        Some("order_42_subscribe")
+    );
+}
+
+#[laravel::test(app = create)]
+async fn negative_quantity_is_rejected_before_any_http_call(app: Application) {
+    let _ = app;
+    // No fake route is registered and stray requests are prevented: if
+    // the client tried to send the call, the fake would fail the test.
+    let _http = client::fake().prevent_stray_requests();
+
+    let error = cashier()
+        .subscribe_with_trial("cus_123", "price_monthly", -2, 14)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("must not be negative"));
+}
+
+#[laravel::test(app = create)]
+async fn stripe_ids_are_percent_encoded_in_urls(app: Application) {
+    let _ = app;
+    let http = client::fake()
+        .with(
+            "api.stripe.com/v1/customers/*",
+            json!({ "id": "cus_1", "created": 1_700_000_000 }),
+        )
+        .prevent_stray_requests();
+
+    cashier().customer("cus_1/2?x=1&y=2").await.unwrap();
+
+    let gets: Vec<Request> = http.sent();
+    assert_eq!(gets.len(), 1);
+    assert!(
+        gets[0].url().contains("cus_1%2F2%3Fx%3D1%26y%3D2"),
+        "the id must not break out of its path segment: {}",
+        gets[0].url()
+    );
+}
+
+#[laravel::test(app = create)]
+async fn cashier_info_shows_the_dedup_store(app: Application) {
+    app.command("cashier:info")
+        .await
+        .assert_successful()
+        .assert_output_contains("Webhook dedup store: memory");
+}
