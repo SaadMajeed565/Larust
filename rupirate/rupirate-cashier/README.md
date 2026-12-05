@@ -33,35 +33,79 @@ keeps no local subscription tables: Stripe is the source of truth, and the
 structs in `models` are the Stripe objects themselves, with the status
 helpers Cashier adds.
 
-## Usage
+## The example in this guide
+
+We use one example through this whole guide: a SaaS app with a Pro
+plan. One user, Ada, with id `42` and email `ada@example.com`. The Pro
+plan bills monthly on the Stripe price `price_pro_monthly` ($20 a
+month) and yearly on `price_pro_yearly`. Swap in your own names,
+prices, and ids; the flow stays the same.
+
+## Concepts
+
+Five ideas carry the whole package. Learn them here and the rest of
+this guide is just the details.
+
+### Stripe is the source of truth
+
+The package keeps no local subscription tables. When you need to know
+whether Ada is subscribed, you ask Stripe, and the answer comes back
+as a Stripe object: a `Customer`, a `Subscription`, an `Invoice`.
+The structs in `models` are those Stripe objects themselves, with
+the status helpers Cashier adds. There is no offline mode: without
+a Stripe key every API call fails with a clear message.
+
+### A customer is the Stripe record
+
+A customer on Stripe is the record billing attaches to: `cus_...`.
+Your app's user model plugs into it through the `Billable` trait,
+which names the Stripe customer id and the contact details Stripe
+needs to create one. Once Ada has a Stripe customer, every call
+below takes that customer id.
+
+### A subscription bills a price
+
+A subscription ties a customer to a price, such as
+`price_pro_monthly`, for a number of seats. It carries a status
+(`active`, `trialing`, `past_due`, and the rest), and the status
+helpers on `Subscription` answer the only question your app
+usually asks: does this customer have access right now?
+
+### A webhook tells you what changed
+
+Stripe cannot tell your app when a payment fails or a
+subscription ends unless you give it an address. The package
+registers `POST /stripe/webhook` for that. Stripe posts there,
+the package verifies the signature, and the event arrives in
+your app as a `WebhookReceived` framework event for your
+listeners. Your app never polls Stripe for changes.
+
+### Money is in minor units
+
+Amounts are in the currency's minor unit: cents for USD. An
+invoice `total` of `2000` is $20.00. `Invoice::total_major()`
+divides by 100 for display only; never feed its result into
+arithmetic, because `f64` cannot represent most decimal amounts
+exactly. Use the raw `total` for any math. Zero-decimal
+currencies need the raw `total` too.
+
+## The walkthrough
+
+This is the whole flow, in six steps, with the example above.
+
+### Step 1: get the Cashier service
 
 ```rust
-use laravel::container::Inject;
+use laravel::resolve;
 use rupirate_cashier::Cashier;
 
-// Subscribe a customer to a price.
-let subscription = cashier.subscribe("cus_123", "price_monthly").await?;
-assert!(subscription.active());
-
-// Cancel at period end (grace period) or immediately.
-let cancelled = cashier.cancel_subscription(&subscription.id, true).await?;
-assert!(cancelled.on_grace_period());
-
-// Swap price, change seats, resume.
-let swapped = cashier.swap_price(&subscription, "price_yearly").await?;
-let resumed = cashier.resume_subscription(&subscription.id).await?;
-
-// Send a customer to Checkout, or to the billing portal.
-let session = cashier.checkout(
-    Some("cus_123"), "price_monthly", 1,
-    "https://example.com/success", "https://example.com/cancel",
-).await?;
-// Redirect the customer to `session.url`.
-let portal = cashier.billing_portal("cus_123", "https://example.com/account").await?;
-
-// Invoices, newest first.
-let invoices = cashier.invoices("cus_123", 10).await?;
+let cashier = resolve::<Cashier>().await?;
 ```
+
+The provider registered the service at install time, so
+resolving it gives you the `Cashier` every step below uses.
+
+### Step 2: make Ada a Stripe customer
 
 A user model implements `Billable` to plug in:
 
@@ -76,10 +120,106 @@ impl Billable for User {
 
 // Creates the Stripe customer from the record's email and name.
 let customer = cashier.create_customer_for(&user).await?;
+```
 
+Save `customer.id` on Ada's record, so `stripe_customer_id()`
+returns it from then on. `create_customer_for` fails when the
+record has no email, because Stripe cannot take a customer
+without one.
+
+### Step 3: subscribe Ada
+
+The usual path is Checkout: Ada pays on Stripe's hosted page,
+and Stripe creates the subscription.
+
+```rust
+let session = cashier.checkout(
+    Some(&customer.id), "price_pro_monthly", 1,
+    "https://example.com/success", "https://example.com/cancel",
+).await?;
+// Redirect Ada to `session.url`, the hosted Checkout page.
+```
+
+When the app itself creates the subscription (an admin, a
+migration, a test), call `subscribe` directly instead:
+
+```rust
+let subscription = cashier.subscribe(&customer.id, "price_pro_monthly").await?;
+assert!(subscription.active());
+```
+
+### Step 4: gate the Pro page
+
+When Ada asks for a Pro page, ask Cashier:
+
+```rust
 // Does the record have a current subscription on Stripe?
 let subscribed = cashier.subscribed(&user).await?;
+if subscribed {
+    // Ada may use the Pro pages.
+}
+
 let subscription = cashier.subscription_for(&user).await?;
+```
+
+`subscribed()` is `false` when Ada has no Stripe customer id,
+or no current subscription. `subscription_for()` returns the
+current subscription itself (active or trialing), or `None`.
+Use it when the page needs more than a yes or no, for example
+checking `subscription.has_price("price_pro_monthly")`.
+
+### Step 5: listen for the webhook
+
+Checkout created the subscription, but your app only learns
+about it when Stripe posts to `POST /stripe/webhook`. Listen
+for the event:
+
+```rust
+use laravel::event::{listener, Event};
+use rupirate_cashier::{WebhookEvent, WebhookReceived};
+
+#[listener]
+pub async fn handle_subscription(event: Event<WebhookReceived>) -> laravel::Result<()> {
+    if let WebhookEvent::SubscriptionDeleted(subscription) = &event.event {
+        // Revoke access for `subscription.customer` ...
+    }
+    Ok(())
+}
+```
+
+`SubscriptionCreated` confirms the subscription Checkout made.
+`SubscriptionDeleted` is the one that revokes access. The
+webhook section below lists every typed event and how delivery
+is verified and deduplicated.
+
+### Step 6: change the subscription
+
+Ada upgrades to the yearly plan, then cancels, then changes
+her mind:
+
+```rust
+// Swap price, change seats, resume.
+let swapped = cashier.swap_price(&subscription, "price_pro_yearly").await?;
+
+// Cancel at period end (grace period) or immediately.
+let cancelled = cashier.cancel_subscription(&subscription.id, true).await?;
+assert!(cancelled.on_grace_period());
+
+let resumed = cashier.resume_subscription(&subscription.id).await?;
+```
+
+Cancelling at period end keeps Ada's access until the period
+ends: that is the grace period, and `on_grace_period()` says
+so. Cancelling immediately ends it now.
+
+Ada can also manage billing herself. Send her to the billing
+portal, or show her past invoices, newest first:
+
+```rust
+let portal = cashier.billing_portal(&customer.id, "https://example.com/account").await?;
+// Redirect Ada to `portal.url`, the hosted billing portal.
+
+let invoices = cashier.invoices(&customer.id, 10).await?;
 ```
 
 For calls this service doesn't wrap, use `cashier.client()`: a
@@ -105,12 +245,6 @@ A status Stripe added after this crate was written parses as
 the helpers treat it as current, so access stays off until the crate
 learns the new status.
 
-Money is in the currency's minor unit (cents for USD);
-`Invoice::total_major()` divides by 100. That helper is for display
-only: never feed its result into arithmetic, because `f64` cannot
-represent most decimal amounts exactly. Use the raw `total` (minor
-units) for any math. Zero-decimal currencies need the raw `total` too.
-
 ## Metadata
 
 `Customer`, `Subscription`, `Invoice`, and `CheckoutSession` carry
@@ -124,26 +258,17 @@ if let WebhookEvent::SubscriptionDeleted(subscription) = &event.event {
 }
 ```
 
+Here `user_id` would be `"42"`, Ada's id. The app sets it when it
+creates the customer or the subscription, and the listener reads
+it back when the webhook arrives.
+
 ## Webhooks
 
 The provider registers `POST /stripe/webhook` (no middleware group, so
 no CSRF or session). Stripe posts there; the handler reads the raw body,
 verifies the `Stripe-Signature` header with the endpoint secret, and the
 `Cashier` service parses the event and dispatches it as a
-`WebhookReceived` framework event:
-
-```rust
-use laravel::event::{listener, Event};
-use rupirate_cashier::{WebhookEvent, WebhookReceived};
-
-#[listener]
-pub async fn handle_subscription(event: Event<WebhookReceived>) -> laravel::Result<()> {
-    if let WebhookEvent::SubscriptionDeleted(subscription) = &event.event {
-        // Revoke access for `subscription.customer` ...
-    }
-    Ok(())
-}
-```
+`WebhookReceived` framework event.
 
 Handled event types are typed (`CustomerCreated/Updated/Deleted`,
 `SubscriptionCreated/Updated/Deleted`, `InvoicePaid`,
@@ -197,7 +322,7 @@ every attempt carries the same key:
 let keyed = cashier.with_idempotency_key("order_42_subscribe");
 // Retrying this call reuses the key, so Stripe will not create a
 // second subscription.
-let subscription = keyed.subscribe("cus_123", "price_monthly").await?;
+let subscription = keyed.subscribe(&customer.id, "price_pro_monthly").await?;
 ```
 
 A fresh key per attempt does not deduplicate app-level retries: the
@@ -223,8 +348,8 @@ logger in the app.
 ## Commands
 
 - `cashier:info`: show currency, whether the key and webhook secret
-  are set, the webhook dedup store, and the webhook endpoint. Secrets
-  are never printed.
+  are set, the webhook tolerance, the webhook dedup store, and the
+  webhook endpoint. Secrets are never printed.
 
 ## Limits
 

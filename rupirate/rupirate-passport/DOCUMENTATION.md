@@ -141,7 +141,7 @@ Passport signs ID tokens and JWTs with RS256. If you don't set a key, it makes
 an ephemeral RSA-2048 keypair the first time it needs one, and that key
 changes every time the server restarts, which kills every outstanding ID token.
 So set one for anything beyond local development. Make one with `openssl
-genpkey`, which writes PKCS#8 (PKCS#1 also works — `openssl genrsa` writes
+genpkey`, which writes PKCS#8 (PKCS#1 also works: `openssl genrsa` writes
 that):
 
 ```console
@@ -402,7 +402,7 @@ $ curl https://auth.example.com/oauth/userinfo \
 
 The `name` and `email` come from your app's UserInfo hook. See
 [Hooks](#hooks). Without a hook, UserInfo returns only `sub`. Two rules
-shape what comes back. The token needs the `openid` scope — without it,
+shape what comes back. The token needs the `openid` scope. Without it,
 UserInfo answers 403. And a claim is released only for a scope the token
 carries: `name` needs `profile`, `email` needs `email`, and so on. A claim
 for a scope the token was never granted is dropped, and a claim with no
@@ -443,7 +443,7 @@ client-credentials-only client can be made with none.
 Redirect URIs follow RFC 8252. A confidential client accepts only `https`
 URIs, or `http` on a loopback address (`localhost`, `127.0.0.1`, `[::1]`).
 A public client may also use a reverse-domain private-use scheme, like
-`com.example.app:/callback` — the scheme must contain a dot, so a bare
+`com.example.app:/callback`. The scheme must contain a dot, so a bare
 scheme like `myapp://callback` is rejected. Dangerous schemes
 (`javascript:`, `data:`, `file:`, `vbscript:`), fragments, and whitespace
 are rejected for every client, as is plain `http` on a non-loopback host.
@@ -971,8 +971,8 @@ treated as theft.
 
 If an authorization code shows up twice, the server assumes it was stolen
 and revokes the tokens the code issued: the code row records the token
-family it minted, so a second presentation — by the same client or a
-different one — revokes the whole family and records
+family it minted, so a second presentation, by the same client or a
+different one, revokes the whole family and records
 `auth_code_replay_detected` in the audit trail, then answers
 `invalid_grant` as before. A legitimate client that retries an exchange
 it did not get a response to will revoke its own tokens, so do not retry
@@ -1097,7 +1097,7 @@ needs to validate tokens issued to other clients must be marked as one:
 set `resource_server` on the client (a field on `ClientOptions`, or
 `set_client_resource_server(id, true)`). Cross-client introspection is
 recorded in the audit trail. Note that the server does not check the
-token's audience — the resource server must check the `aud` and `scope`
+token's audience. The resource server must check the `aud` and `scope`
 in the response itself before accepting a token.
 
 ### Revoke a token
@@ -1874,7 +1874,7 @@ There are four hooks:
   endpoint. Without a hook, UserInfo returns only `sub`, because the
   framework's user exposes only an id. A claim is released only for a
   scope the token carries (`profile` for `name`, `email` for `email`),
-  and a claim with no standard mapping is dropped — the hook cannot
+  and a claim with no standard mapping is dropped. The hook cannot
   smuggle custom claims into UserInfo.
 - **`set_auth_context_claims` / `with_auth_context_claims`**: the `acr` and
   `amr` claims for step-up auth. Return a JSON object like
@@ -1952,7 +1952,7 @@ You can't retire the last key. The server must always have a signing key.
 
 A key added or retired this way lives only in the running process: it is
 lost on restart and is not shared with other instances. For a real
-rotation, change the config instead — set `PASSPORT_JWT_PRIVATE_KEY_PEM`
+rotation, change the config instead: set `PASSPORT_JWT_PRIVATE_KEY_PEM`
 to the new key and put the old key's public PEM in
 `PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM`, then restart (every instance,
 with the same values).
@@ -2066,8 +2066,10 @@ every token from that login is revoked. That's by design, see
 [Refresh tokens](#refresh-tokens). Replaying an authorization code does
 the same to the pair the code issued.
 
-The atomic exchange and rotation are enforced in the database, and the race
-tests pass on both SQLite and Postgres.
+The atomic exchange and rotation are enforced in the database, with conditional
+updates. The race tests were validated against PostgreSQL 16 as well as SQLite.
+They now run on SQLite here, which serializes writers, so they prove the
+conditional-update logic rather than true parallelism.
 
 Gate registration and the admin API. Dynamic registration is open by default.
 If you don't want strangers making clients, set

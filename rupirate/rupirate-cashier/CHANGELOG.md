@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 - 2026-12-05
+
+Docs only, no code changed. The README is rewritten as a walkthrough:
+one SaaS example carried end to end, five Concepts sections, and six
+narrated steps. The `cashier:info` description now includes the
+webhook tolerance the command prints, and the walkthrough shows how
+to obtain a `Cashier`.
+
 ## 0.2.0 - 2026-12-04
 
 The hardening pass: the webhook endpoint fails closed, the dedup has a

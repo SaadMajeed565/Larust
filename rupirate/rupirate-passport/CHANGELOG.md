@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5 — 2026-12-05
+
+- Docs only, no code changed. DOCUMENTATION.md polished: removed 8
+  em-dashes, and the Security section no longer claims race tests pass
+  on Postgres (Postgres is no longer on the test VM; the tests prove
+  the logic on SQLite).
+
 ## 0.1.4 — 2026-12-04
 
 - Docs only, no code changed. The README no longer carries the stale

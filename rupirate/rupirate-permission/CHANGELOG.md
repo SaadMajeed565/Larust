@@ -2,6 +2,15 @@
 
 All notable changes to `rupirate-permission` will be documented in this file.
 
+## 0.2.1 - 2026-12-05
+
+Docs only, no code changed. The README is rewritten as a walkthrough:
+one blog example carried end to end, five Concepts sections, five
+narrated steps, and the seven checks explained one by one. The audit
+logging section now states that a `can()` returning false is
+deliberately not logged, and the Teams section matches the code on
+the unparsable-header case.
+
 ## 0.2.0 - 2026-12-05
 
 - Added Teams (upstream Spatie's teams feature), opt-in via

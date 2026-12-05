@@ -77,7 +77,7 @@ migrations are forward only, so there is no down migration. See
 [Reference](#reference) for the table columns.
 
 That is the whole install. There is no config file to write. The
-two settings Sanctum has come from environment variables, and both
+six settings Sanctum has come from environment variables, and all
 have defaults. See [Configuration](#configuration).
 
 ## Quickstart
@@ -150,10 +150,10 @@ pub async fn create_token(
 }
 ```
 
-The token looks like `42|aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5bC7dE9fG0h`. The
-number before the `|` is the token's id in the database. The 40
-characters after it are the secret. Only the hash of the secret is
-stored.
+The token looks like `42|aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5bC7dE9fG0hJ2`. The
+number before the `|` is the token's id in the database. The 48
+characters after it are the secret: 40 random characters and an
+8-character checksum. Only the hash of the secret is stored.
 
 Now protect a route. The guard checks the token. The abilities
 middleware checks what the token may do. The order matters: the
@@ -200,7 +200,7 @@ Call it. The token goes in the `Authorization` header as a bearer
 token:
 
 ```bash
-curl -H "Authorization: Bearer 42|aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5bC7dE9fG0h" \
+curl -H "Authorization: Bearer <redacted>|aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5bC7dE9fG0hJ2" \
   http://localhost:8000/me
 ```
 
@@ -426,8 +426,8 @@ How the guard decides, for each request:
   token in a header.
 - A session-authenticated request gets a transient token with
   `["*"]`. It is an in-memory token, id `0`, never written to the
-  database, so `current_token()` returns a token and `tokenCan` is
-  always true, upstream Laravel's `TransientToken`. Use
+  database, so `current_token()` returns a token and `can` is
+  true for any ability, upstream Laravel's `TransientToken`. Use
   `is_transient()` to tell it apart from a bearer token. Revoking
   a transient token is a no-op: nothing is stored, so there is
   nothing to delete.
@@ -606,7 +606,7 @@ refresh config is off. Use it when building your own guard, or when
 checking a token outside a request:
 
 ```rust
-let found = sanctum.find_token("42|aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5bC7dE9fG0h").await?;
+let found = sanctum.find_token("42|aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5bC7dE9fG0hJ2").await?;
 ```
 
 Tokens can be orphaned. The owner is stored as a type name plus an
@@ -662,9 +662,10 @@ schedule.command("sanctum:prune-expired").daily();
 ```
 
 Pruning is logged at info with the count. Tokens without an expiry
-are never pruned by the default run. The same thing is available in
-code as `Sanctum::prune_expired()` and
-`Sanctum::prune_expired_older_than(hours)`.
+are never pruned by the default run. In code, the command is
+`Sanctum::prune_expired_older_than(hours)`;
+`Sanctum::prune_expired()` deletes every expired token at once,
+with no 24-hour grace period.
 
 ## Testing
 
@@ -1160,7 +1161,7 @@ is `/sanctum/csrf-cookie` unless the app changed it.
 | `list_tokens_for(user)` | A user's tokens, oldest first. Rows carry only the stored hash. |
 | `revoke_for_user(user, token_id)` | Revoke one of a user's tokens by id. Returns whether a token was revoked. |
 | `revoke_all_for_type(type, id)` | Revoke every token stored under a type name and id. The escape hatch for orphaned tokens. |
-| `prune_expired()` | Delete every token expired more than 24 hours ago. Returns the count. |
+| `prune_expired()` | Delete every expired token. Returns the count. |
 | `prune_expired_older_than(hours)` | Delete every token expired more than `hours` ago. Returns the count. |
 | `acting_as(user, abilities)` | Authenticate tests as a user, with a transient token. Test-only. |
 | `stop_acting_as()` | Clear `acting_as`. Requests are guests again. |

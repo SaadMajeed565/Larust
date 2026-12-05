@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 - 2026-12-05
+
+Docs only, no code changed. The README is rewritten as a walkthrough:
+one sign-in example carried end to end, five Concepts sections, and
+six narrated steps. The Limitations section now states that Apple
+Sign In is not included (planned 0.3.0) and that ID token `exp`,
+`iat`, and `nonce` checks are a framework gap.
+
 ## 0.2.0 - 2026-12-04
 
 - Facebook Graph API pin bumped from v19.0 (removed by Meta in May

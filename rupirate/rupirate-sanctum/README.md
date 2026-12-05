@@ -164,7 +164,7 @@ group do not need this middleware for the session.
 
 The guard then authenticates a first-party request from the
 session, and a transient token with `["*"]` is stashed, so
-`current_token()` returns a token and `tokenCan` is always true.
+`current_token()` returns a token and `can` is true for any ability.
 A request from anywhere else never consults the session, so a
 third-party site cannot ride a logged-in user's session. A
 state-changing session request (anything but GET, HEAD, or

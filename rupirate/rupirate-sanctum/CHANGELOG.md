@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 - 2026-12-05
+
+Docs only, no code changed. Five accuracy fixes in the README and
+DOCUMENTATION.md: `prune_expired()` deletes all expired tokens (the
+24-hour window applies only to the `prune-expired` command and
+`prune_expired_older_than(24)`); the settings count is six, not two;
+the example token is a verified 48-character secret; and the PHP-ism
+`tokenCan` is now the Rust method `can`.
+
 ## 0.2.0 - 2026-12-04
 
 The full-feature pass: SPA authentication, test helpers, token
