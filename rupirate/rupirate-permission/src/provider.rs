@@ -34,6 +34,12 @@ impl ServiceProvider for PermissionServiceProvider {
         app.migrations()
             .add(laravel::db::migrations!("database/migrations"));
 
+        // Command structs are not auto-discovered (only
+        // `#[command]` functions are), so the create commands are
+        // registered explicitly.
+        app.commands().add::<crate::commands::CreateRole>();
+        app.commands().add::<crate::commands::CreatePermission>();
+
         // Discovers the `#[command]` functions in this crate.
         app.discover(env!("CARGO_CRATE_NAME"));
     }
