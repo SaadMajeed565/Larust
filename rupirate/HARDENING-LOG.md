@@ -248,3 +248,51 @@ secret value here — locations and types only.
   index test verified to fail without the migration file.
 - **Step D:** completion report `SANCTUM-COMPLETION-REPORT.md`.
   Awaiting the user's go for package #3 (cashier).
+
+## Socialite (#4) — 2026-12-04 — DONE
+- **Audit:** `SOCIALITE-AUDIT.md` (commit 295e7a1), 16 findings:
+  0 Critical, 0 High, 5 Medium, 11 Low. OAuth core sound, and
+  almost entirely the framework's (state, PKCE, token exchange).
+  Findings in the Facebook driver and in completeness gaps.
+- **Fixes (user: "fix them all with your defaults"):** Graph API
+  v19.0 -> v26.0 as a constant the tests assert (A-M1); Facebook
+  email no longer marked verified (A-M2, approved behavior change);
+  per-login nonce bound to the browser, constant-time check before
+  the profile is fetched (R-M1); Facebook driver on the no-redirect
+  `for_provider()` client (R-L1); provider errors become a generic
+  502, description logged never reflected (A-L5); login routes
+  throttled 60/min per IP, own bucket (A-L6); audit logging via the
+  `log` facade, never the code, state, or a token (A-L7); `drivers()`
+  hardcoding documented (A-L2); default callback, one-pending-login,
+  and the stateless limitation documented (A-L1, A-L3, A-M3).
+  Stateless mode NOT built (needs a framework change).
+- **Tests:** 7 passed (5 doctests ignored) -> 25 passed, 0 ignored:
+  1 lib + 11 package + 8 red-team + 5 doctests (`no_run`). Real
+  flow now covered (dummy credentials + HTTP fake): Google and
+  Facebook end to end, S256 PKCE wiring, Graph API version,
+  unverified Facebook email. Red-team: forged callback, state
+  reuse, wrong-provider callback, missing/wrong nonce, provider
+  error reflection, throttle.
+- **Bugs found during Step B:** (1) the first nonce check returned
+  "skip" when the session held a nonce but the cookie was missing,
+  so the callback fell through to a real network call and hit the
+  30s timeout — a missing cookie is now a mismatch, caught by the
+  red-team test; (2) the HTTP fake's pattern must match the whole
+  URL, so the `/me` fake needed a trailing wildcard for its query
+  string.
+- **Deliberately left alone:** A-M3 stateless (framework change);
+  R-L2 ID token exp/iat/nonce (framework; `aud` and `iss` checked);
+  R-L3 callback panic without a session (framework); A-L8 route
+  collision (app-level prefix choice).
+- **Commits (3):** 01e17ab fix + 0.2.0 bump, d528e99 tests,
+  88ae6e3 docs. Local HEAD 88ae6e3 (plus this log entry and the
+  completion report). NOT pushed, NOT published (user decides).
+  Workspace `Cargo.lock` deliberately not committed.
+- **Step C (re-attack):** full suite 25 passed; clippy 0 warnings;
+  fmt clean; `cargo publish --dry-run` passes (14 files);
+  testbed `cargo check` passes. The QA mock-OAuth flow was not
+  re-run against the testbed; the crate's own real-flow tests cover
+  the same path with the HTTP fake.
+- **Step D:** completion report `SOCIALITE-COMPLETION-REPORT.md`.
+  Awaiting the user's go to publish 0.2.0 and for package #5
+  (permission).

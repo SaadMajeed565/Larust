@@ -133,8 +133,8 @@ Two more facts that shape the design. Refresh-token reuse revokes the whole fami
 - No password grant and no implicit grant, by design.
 - No mTLS (RFC 8705). The framework exposes only the socket address to handlers, so there is no TLS peer certificate to read. No fake version is implemented.
 - No SAML2 bearer grant (RFC 7522). No XML canonicalization or XMLDSig crate exists in the registry this workspace builds from, and hand-rolled canonicalization risks accepting forgeries.
-- No OIDC conformance claim. The suite needs a running server, and the testbed does not compile yet.
-- Introspection is client-scoped: a token only answers to the client it was issued to, unless that client is marked as a resource server. The server does not check the token's audience — a resource server must check `aud` and `scope` in the response itself.
+- No OIDC conformance claim. Passport has not yet been validated against the OpenID conformance suite.
+- Introspection is client-scoped: a token only answers to the client it was issued to, unless that client is marked as a resource server. The server does not check the token's audience, so a resource server must check `aud` and `scope` in the response itself.
 
 The full list, with the reasons, is in [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-passport/DOCUMENTATION.md#what-it-does-not-do).
 

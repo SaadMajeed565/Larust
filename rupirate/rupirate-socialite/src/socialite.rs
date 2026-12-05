@@ -9,7 +9,7 @@ use crate::config::SocialiteConfig;
 
 /// The Socialite service. Resolve it from the container:
 ///
-/// ```ignore
+/// ```no_run
 /// use laravel::auth::social::Provider;
 /// use laravel::container::Inject;
 /// use rupirate_socialite::Socialite;
@@ -48,23 +48,33 @@ impl Socialite {
     }
 
     /// The providers users can log in with: the framework's built-ins
-    /// plus the drivers this package registers.
+    /// plus the drivers this package registers. A driver an app
+    /// registers itself with `app.social().extend(..)` works in the
+    /// flow but is not listed here: the framework keeps its driver
+    /// registry private, so this list cannot read it. List custom
+    /// drivers in the app's own code.
     pub fn drivers() -> &'static [&'static str] {
         &["google", "github", "microsoft", "facebook"]
     }
 
     /// Start a login with a provider, with more scopes or authorization
-    /// parameters — the Socialite `driver(..)` call:
+    /// parameters: the Socialite `driver(..)` call:
     ///
-    /// ```ignore
-    /// socialite.driver(Provider::GITHUB).scopes(["repo"]).redirect()?;
+    /// ```no_run
+    /// use laravel::auth::social::Provider;
+    /// use laravel::container::Inject;
+    /// use rupirate_socialite::Socialite;
+    ///
+    /// pub async fn login(socialite: Inject<Socialite>) -> laravel::Result<laravel::http::Redirect> {
+    ///     socialite.driver(Provider::GITHUB).scopes(["repo"]).redirect()
+    /// }
     /// ```
     pub fn driver(&self, provider: impl Into<Provider>) -> PendingRedirect {
         social::provider(provider)
     }
 
     /// Send the user to the provider to log in, with the provider's
-    /// default scopes — the Socialite `driver(..)->redirect()` call.
+    /// default scopes: the Socialite `driver(..)->redirect()` call.
     ///
     /// # Errors
     ///
