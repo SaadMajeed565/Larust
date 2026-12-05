@@ -2,6 +2,16 @@
 
 All notable changes to `rupirate-permission` will be documented in this file.
 
+## 0.2.2 - 2026-12-05
+
+Docs only, no code changed. The README is rewritten short to the
+two-file spec (80-150 lines: features, install, one Quick Start,
+config table, limitations). DOCUMENTATION.md is rewritten as a full
+Laravel-style guide with a table of contents, one running example,
+and one section per feature. The HTML anchor tags are removed from
+DOCUMENTATION.md: they rendered as visible code in some viewers, and
+GitHub and crates.io generate heading anchors automatically.
+
 ## 0.2.1 - 2026-12-05
 
 Docs only, no code changed. The README is rewritten as a walkthrough:
